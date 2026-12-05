@@ -25,6 +25,9 @@ Unregister WorktreeCreate and WorktreeRemove from wal-hook, guard it in the head
 - 2026-12-06 orchestrator: [auto] follow-ups: 2 taken (header 'settings block' wording, header line width), 1 left (usage.test.ts flake: not reproduced, not this change)
 - 2026-12-06 orchestrator: [auto] Commit message approved unattended: fix(wal-hook-worktree-hooks): stop wal-hook from replacing worktree creation and removal
 - 2026-12-06 orchestrator: [auto] Removed a stale empty .git/index.lock (mtime 2026-11-20, no git process running) that blocked the commit.
+- 2026-12-06 orchestrator: [auto] No /mario:impl-review: the reviewer already approved the small diff (opus consult).
+- 2026-12-06 orchestrator: [auto] No archive: archive comes after the PR is merged (opus consult).
+- 2026-12-06 orchestrator: [auto] Row 1.3 stays open: agent-verified only; operator confirmation goes to the PR body (opus consult).
 
 ## Tickets
 

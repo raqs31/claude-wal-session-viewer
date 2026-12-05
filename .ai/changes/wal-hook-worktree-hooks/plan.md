@@ -55,6 +55,8 @@ than 105 characters.
 #### Manual Verification:
 
 - In a scratch git repo under `/tmp`, `claude --plugin-dir <checkout>/plugins/wal-hook --worktree test-wal -p "pwd"` creates the worktree; `git worktree remove` removes it.
+  Agent-verified by the orchestrator on 2026-12-06 (installed 1.0.1 reproduced the error; the checkout created the
+  worktree and logged 8 WAL events). Operator confirmation is still open.
 
 ## Progress
 
@@ -70,4 +72,4 @@ than 105 characters.
 
 #### Manual
 
-- [x] 1.3 Scratch-repo claude --worktree creates the worktree with the plugin loaded — e45f2cb
+- [ ] 1.3 Scratch-repo claude --worktree creates the worktree with the plugin loaded
