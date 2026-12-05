@@ -4,9 +4,11 @@
 // (`<transcript>.wal.jsonl` beside the session transcript; `$CLAUDE_PROJECT_DIR/.ai/logs/wal.jsonl` only
 // when the payload carries no transcript_path).
 //
-// Registered for every hook event in settings.json; the event name is read from the payload
-// (`hook_event_name`) rather than passed as an argument, so a newly supported event starts
-// logging the moment it is added to the settings block — no change here.
+// Registered for every hook event in hooks.json except WorktreeCreate and WorktreeRemove: a hook
+// on either replaces Claude Code's own git worktree create/remove, and WorktreeCreate must print
+// the path on stdout, so this logger there breaks `claude --worktree`. The event name is read from
+// the payload (`hook_event_name`) rather than passed as an argument, so a newly supported event
+// starts logging the moment it is added to hooks.json — no change here.
 //
 // OBSERVABILITY MUST NEVER BREAK A TURN. Three constraints follow from that, and every one of
 // them is load-bearing:

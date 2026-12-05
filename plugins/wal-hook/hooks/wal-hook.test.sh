@@ -60,6 +60,9 @@ check "writes nothing to stdout" "0" "$stdout_bytes"
 
 check "every event landed" "6" "$(wc -l < "$wal")"
 
+# A hook on WorktreeCreate or WorktreeRemove replaces Claude Code's git worktree handling.
+check "no worktree hooks registered" "false" "$(jq -r '.hooks | (has("WorktreeCreate") or has("WorktreeRemove"))' "$here/hooks.json")"
+
 # Per-session target: the line lands beside transcript_path, and the fallback stays untouched.
 # HOME is a scratch dir so workspace detection never sees the real ~/.claude.
 home="$workdir/home"
