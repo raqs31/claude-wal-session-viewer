@@ -41,3 +41,4 @@ Closed: T1 done · T2 done · T3 done
 - 2026-12-06 00:47 orchestrator: T3 done: header says hooks.json, rewrapped to <=100 chars
 - 2026-12-06 00:47 orchestrator: Scratch repo: installed wal-hook 1.0.1 reproduced the WorktreeCreate error; checkout via --plugin-dir created the worktree, WAL logged 8 events, git worktree remove --force removed it (untracked command-audit.log from another hook)
 - 2026-12-06 00:51 orchestrator: T2 done: Verdict approve after T3; all checks green (npm test 303/303)
+- 2026-12-06 00:54 orchestrator: Commit e45f2cb (work + change folder); close-out

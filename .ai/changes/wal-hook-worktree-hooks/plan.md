@@ -64,10 +64,10 @@ than 105 characters.
 
 #### Automated
 
-- [x] 1.1 hooks.json has neither event and the hook test passes
-- [x] 1.4 The header has no stale wording and no line over 105 characters
-- [x] 1.2 The required checks of the project pass
+- [x] 1.1 hooks.json has neither event and the hook test passes — e45f2cb · verified
+- [x] 1.4 The header has no stale wording and no line over 105 characters — e45f2cb · verified
+- [x] 1.2 The required checks of the project pass — e45f2cb · verified
 
 #### Manual
 
-- [x] 1.3 Scratch-repo claude --worktree creates the worktree with the plugin loaded
+- [x] 1.3 Scratch-repo claude --worktree creates the worktree with the plugin loaded — e45f2cb

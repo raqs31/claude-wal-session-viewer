@@ -1,7 +1,7 @@
 ---
 change_id: wal-hook-worktree-hooks
 title: Stop wal-hook from replacing worktree creation and removal
-status: implementing
+status: implemented
 created: 2026-12-06
 updated: 2026-12-06
 archived_at: null
