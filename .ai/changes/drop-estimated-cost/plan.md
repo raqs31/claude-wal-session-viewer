@@ -83,4 +83,4 @@ estimate is left.
 
 #### Manual
 
-- [ ] 1.5 The Sessions stats and the usage tiles show the recorded cost and no estimated cost
+- [x] 1.5 The Sessions stats and the usage tiles show the recorded cost and no estimated cost — 0dd0e3a
