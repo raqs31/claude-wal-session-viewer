@@ -1,15 +1,11 @@
 // session-view.ts — builds a session's Sessions stats from the transcript records of its target (`use`,
 // `turn`, `compact`, `agent`, `tools`, `cost`), with the rules of the store's parser-based view.
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { AgentInfo, AgentStat, Compact, RecordedCost, Scope, SessionView, StatRow, UsageTotals } from '../shared/api.ts'
 import type { TargetRecord } from './target.ts'
-import { aggregate, type Pricing, type UsageRecord } from './transcripts.ts'
+import { aggregate, type UsageRecord } from './transcripts.ts'
 
 const MAIN = 'main'
-
-const pricing = JSON.parse(readFileSync(join(import.meta.dirname, 'pricing.json'), 'utf8')) as Pricing
 
 export interface SessionData {
   // Agent → reply id → record. A Map keeps a key where it first appeared when its value is replaced, so each
@@ -55,7 +51,7 @@ const records = (d: SessionData): UsageRecord[] => {
   return [...order, ...rest].flatMap((a) => usageOf(d, a))
 }
 
-// Keys carry context-window suffixes (`claude-opus-5-5[1m]`) that transcripts and pricing lack.
+// Keys carry context-window suffixes (`claude-opus-5-5[1m]`) that transcripts lack.
 const recorded = (d: SessionData): RecordedCost => {
   if (d.cost === null) return null
   const models: Record<string, number> = {}
@@ -93,7 +89,7 @@ export const view = (d: SessionData, head: Pick<SessionView, 'id' | 'gen' | 'ver
   return {
     ...head,
     scope,
-    ...aggregate(records(d), scope, pricing, d.turnStarts, d.compacts.get(agent ?? MAIN) ?? []),
+    ...aggregate(records(d), scope, d.turnStarts, d.compacts.get(agent ?? MAIN) ?? []),
     agents: [...d.agents.values()],
     agentStats: Object.fromEntries(inScope.map((id) => [id, agentStat(d, id)])),
     recordedCostUsd: scope === 'all' ? recorded(d) : null,
@@ -101,13 +97,12 @@ export const view = (d: SessionData, head: Pick<SessionView, 'id' | 'gen' | 'ver
 }
 
 export const usage = (ds: SessionData[], unknown: string[]): Omit<UsageTotals, 'pipe'> => {
-  const totals: StatRow = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 }
+  const totals: StatRow = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 }
   let rec: number | null = null
   let missing = 0
   for (const d of ds) {
-    const t = aggregate(records(d), 'all', pricing, d.turnStarts).stats.totals
+    const t = aggregate(records(d), 'all', d.turnStarts).stats.totals
     for (const k of ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h', 'thinking', 'requests'] as const) totals[k] += t[k]
-    totals.cost = totals.cost === null || t.cost === null ? null : totals.cost + t.cost
     if (d.cost === null) missing++
     else rec = (rec ?? 0) + d.cost.usd
   }

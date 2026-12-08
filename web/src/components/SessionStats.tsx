@@ -53,9 +53,6 @@ const Head = ({ recorded, context }: { recorded: boolean; context?: boolean }) =
           {c.h}
         </th>
       ))}
-      <th className="r" title="Estimated cost">
-        Est.
-      </th>
       {recorded && (
         <th className="r" title="Cost recorded by Claude Code">
           Rec.
@@ -81,7 +78,6 @@ const Cells = ({ name, label, r, rec, ctx }: { name: string; label?: ReactNode; 
         {r ? fmtTokens(c.v(r)) : '—'}
       </td>
     ))}
-    <td className="num r">{fmtUsd(r ? r.cost : null)}</td>
     {rec !== undefined && <td className="num r">{fmtUsd(rec)}</td>}
     {ctx !== undefined && (
       <td className="num r" title={r && n(ctx)}>
@@ -111,7 +107,6 @@ export function Totals({ view }: { view: SessionView }) {
       <Tile k="Requests" v={t.requests.toLocaleString()} />
       <Tile k="Turns" v={stats.turns.toLocaleString()} />
       <Tile k="Duration" v={fmtDuration(stats.duration)} />
-      <Tile k="Cost (estimated)" v={fmtUsd(t.cost)} title={t.cost === null ? 'a model in this session has no price' : undefined} />
       {rec && <Tile k="Cost (recorded by Claude Code)" v={fmtUsd(rec.total)} />}
       <Tile k="Context at end (main)" v={ctx === undefined ? '—' : fmtTokens(ctx)} title={ctx === undefined ? undefined : `${n(ctx)}: ${CTX}`} />
     </div>
@@ -216,7 +211,7 @@ export function ByAgent({ view, firstPrompt, onShowEvents }: { view: SessionView
               return (
                 <AgentRow
                   key={id}
-                  span={COLS.length + 4}
+                  span={COLS.length + 3}
                   open={open.has(id)}
                   onToggle={() => flip(setOpen, id)}
                   task={() => (

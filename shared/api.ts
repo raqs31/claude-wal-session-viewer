@@ -244,7 +244,6 @@ export interface Usage {
 
 export interface StatRow extends Usage {
   requests: number
-  cost: number | null
 }
 
 export interface SessionStats {
@@ -312,10 +311,9 @@ export interface SessionView {
   pipe: Pipe
 }
 
-// /usage and each /usage-stream frame, summed over the pick. `totals.cost` is null when any
-// picked session used an unpriced model; `recorded` sums the sessions that recorded a cost,
-// null only when none did, and `missing` counts those that did not. `unknown`: picked ids
-// skipped for having no transcript, as on Page.
+// /usage and each /usage-stream frame, summed over the pick. `recorded` sums the sessions that
+// recorded a cost, null only when none did, and `missing` counts those that did not. `unknown`:
+// picked ids skipped for having no transcript, as on Page.
 export interface UsageTotals {
   totals: StatRow
   recorded: number | null

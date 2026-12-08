@@ -210,7 +210,7 @@ builds every target again.
   and in the next reply's Input), so it ranks rows and is not a billing sum.
 -  **Sessions**: one block per picked session with totals, By-agent and By-model tables, charts and
   agent rows that expand to type, model (main shows its model, or "mixed (see By model)"), turns or
-  requests, token kinds, cost, duration, tool calls and context at end. The totals end with the main
+  requests, token kinds, duration, tool calls and context at end. The totals end with the main
   agent's context at end, and each By-agent row with its own (Ctx). An expanded agent row also shows
   that agent's charts, fetched when the row expands and refetched on each new call or token change:
   "Context per call" first, with a marker at each compaction, then cumulative tokens and tokens per
@@ -240,14 +240,6 @@ builds every target again.
 -  Context at end is the prompt of an agent's last request: input + cache read + cache write, so
   after a compaction it is the compacted size. It is tokens only: no transcript records the model's
   window size.
--  Estimated cost multiplies usage by `scripts/pricing.json`, USD per million tokens keyed by the
-  transcript's `message.model`, taken from https://platform.claude.com/docs/en/about-claude/pricing
-  on 30/09/2026. To update it, copy the per-model input, output, cache write 5m/1h and cache read
-  prices from that page and bump `fetched`. It has no long-context tier (the page lists none), and
-  fast mode, batch, US-only inference and web search are not priced. A model missing from the file
-  shows "—", and so does any total that includes it.
 -  Recorded cost is Claude Code's own figure from the transcript's `cost-state` entry, shown on the
-  Whole scope beside the estimate, in total and per model. The estimate can run below it: 0–5% on
-  most finished sessions measured, up to about 30% on some, likely from spend no transcript shows
-  (subagents without a transcript file, Haiku background calls, advisor calls). The recorded figure
-  is a `cost-state` snapshot, so on a live session it lags behind.
+  Whole scope in total and per model. The recorded figure is a `cost-state` snapshot, so on a live
+  session it lags behind.

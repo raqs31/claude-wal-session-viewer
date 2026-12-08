@@ -27,7 +27,6 @@ export const usageTiles = (u: UsageTotals | null): UsageTile[] => {
       title: t && `5m ${n(t.cacheWrite5m)} + 1h ${n(t.cacheWrite1h)}`,
       color: 'var(--tok-cache-write)',
     },
-    { key: 'estimated', label: 'Estimated cost', value: t ? fmtUsd(t.cost) : '—' },
     {
       key: 'recorded',
       label: 'Recorded cost',

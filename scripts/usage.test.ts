@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 
 // usage.test.ts — /usage and /usage-stream over a pick, against a temp copy of the fixture
-// projects under a fake HOME plus two generated sessions: one without a recorded cost, one on an
-// unpriced model.
+// projects under a fake HOME plus one generated session without a recorded cost.
 
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,8 +19,7 @@ cpSync(join(HERE, 'fixtures', 'projects'), root, { recursive: true })
 
 const MAIN = 'd01c2dfc-0a01-4e1f-825a-5b0462780f18'
 const TREE = '301167f7-f843-4c79-965b-ae99c2d50f5e'
-const PRICED = 'aaaaaaaa-0000-4000-8000-0000000000a1'
-const UNPRICED = 'aaaaaaaa-0000-4000-8000-0000000000a2'
+const NO_COST = 'aaaaaaaa-0000-4000-8000-0000000000a1'
 const treeFile = join(root, '-tmp-proj--ai-worktrees-demo', `${TREE}.jsonl`)
 
 const reply = (session: string, model: string, input: number, output: number): string =>
@@ -39,8 +37,7 @@ const reply = (session: string, model: string, input: number, output: number): s
       usage: { input_tokens: input, output_tokens: output },
     },
   })}\n`
-writeFileSync(join(root, '-tmp-proj', `${PRICED}.jsonl`), reply(PRICED, 'claude-opus-5-5', 100, 50))
-writeFileSync(join(root, '-tmp-proj', `${UNPRICED}.jsonl`), reply(UNPRICED, 'claude-mystery-1', 7, 3))
+writeFileSync(join(root, '-tmp-proj', `${NO_COST}.jsonl`), reply(NO_COST, 'claude-opus-5-5', 100, 50))
 
 const { server, base: BASE } = await startServer([], { HOME: dir })
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -62,15 +59,13 @@ const must = <T>(v: T | undefined | null, what = 'value'): T => {
 
 const KEYS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h', 'thinking', 'requests'] as const
 const sum = (rows: StatRow[]): StatRow => {
-  const out: StatRow = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 }
+  const out: StatRow = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 }
   for (const r of rows) {
     for (const k of KEYS) out[k] += r[k]
-    out.cost = out.cost === null || r.cost === null ? null : out.cost + r.cost
   }
   return out
 }
-const same = (a: StatRow, b: StatRow): boolean =>
-  KEYS.every((k) => a[k] === b[k]) && (a.cost === null ? b.cost === null : b.cost !== null && Math.abs(a.cost - b.cost) < 1e-9)
+const same = (a: StatRow, b: StatRow): boolean => KEYS.every((k) => a[k] === b[k])
 
 interface Stream {
   frames: UsageTotals[]
@@ -110,7 +105,7 @@ try {
   console.log('usage.test.ts')
 
   const view = (id: string): Promise<SessionView> => json<SessionView>(`/session?id=${id}&scope=all`)
-  const [m, t, p, u] = await Promise.all([view(MAIN), view(TREE), view(PRICED), view(UNPRICED)])
+  const [m, t, p] = await Promise.all([view(MAIN), view(TREE), view(NO_COST)])
   check('fixture: MAIN has a subagent with usage', m.agents.length > 0 && Object.keys(m.stats.agents).length > 1)
 
   const two = await json<UsageTotals>(`/usage?ids=${MAIN},${TREE}`)
@@ -119,7 +114,6 @@ try {
     same(two.totals, sum([m.stats.totals, t.stats.totals])),
     JSON.stringify({ got: two.totals, want: sum([m.stats.totals, t.stats.totals]) }),
   )
-  check('estimated cost is priced', two.totals.cost !== null && two.totals.cost > 0)
   check(
     'recorded sums both recorded costs, none missing',
     two.missing === 0 && two.recorded !== null && Math.abs(two.recorded - must(m.recordedCostUsd).total - must(t.recordedCostUsd).total) < 1e-9,
@@ -127,27 +121,20 @@ try {
   )
   check('the pick order does not change the sums', same((await json<UsageTotals>(`/usage?ids=${TREE},${MAIN}`)).totals, two.totals))
 
-  const partial = await json<UsageTotals>(`/usage?ids=${MAIN},${PRICED}`)
+  const partial = await json<UsageTotals>(`/usage?ids=${MAIN},${NO_COST}`)
   check(
     'recorded over a partial pick sums the sessions that have one',
     partial.missing === 1 && partial.recorded !== null && Math.abs(partial.recorded - must(m.recordedCostUsd).total) < 1e-9,
     JSON.stringify(partial),
   )
   check('...and its totals still cover every picked session', same(partial.totals, sum([m.stats.totals, p.stats.totals])))
-  const none = await json<UsageTotals>(`/usage?ids=${PRICED}`)
-  check('recorded is null only when no picked session has one', none.recorded === null && none.missing === 1 && none.totals.cost !== null, JSON.stringify(none))
-
-  const unpriced = await json<UsageTotals>(`/usage?ids=${MAIN},${UNPRICED}`)
-  check(
-    'an unpriced model makes the estimated cost null',
-    u.stats.totals.cost === null && unpriced.totals.cost === null && unpriced.totals.input === m.stats.totals.input + 7,
-    JSON.stringify(unpriced.totals),
-  )
+  const none = await json<UsageTotals>(`/usage?ids=${NO_COST}`)
+  check('recorded is null only when no picked session has one', none.recorded === null && none.missing === 1, JSON.stringify(none))
 
   const empty = await json<UsageTotals>('/usage?ids=')
   check(
     'empty pick: zero totals, recorded null, none missing',
-    empty.totals.requests === 0 && empty.totals.cost === 0 && empty.recorded === null && empty.missing === 0,
+    empty.totals.requests === 0 && empty.recorded === null && empty.missing === 0,
     JSON.stringify(empty),
   )
   check('malformed id is 400', (await status(`/usage?ids=${MAIN},abc`)) === 400 && (await status(`/usage-stream?ids=abc`)) === 400)
