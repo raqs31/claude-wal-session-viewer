@@ -38,3 +38,4 @@ Closed: T1 done · T2 done · T3 done · T4 done
 - 2026-12-08 17:52 orchestrator: T2 done again: agent detail row span is COLS.length + 3
 - 2026-12-08 17:52 orchestrator: T1 done again: lint fixed in usage.test.ts, PRICED renamed NO_COST
 - 2026-12-08 17:55 orchestrator: T4 approve: all findings fixed; check, lint, test green
+- 2026-12-08 19:20 orchestrator: manual 1.5 passed (user check)
