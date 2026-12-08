@@ -76,10 +76,10 @@ estimate is left.
 
 #### Automated
 
-- [x] 1.1 The server tests pass
-- [x] 1.2 The whole code type-checks and the web tests pass
-- [x] 1.3 The README has no estimate left
-- [x] 1.4 The required checks of the project pass
+- [x] 1.1 The server tests pass — 0dd0e3a · verified
+- [x] 1.2 The whole code type-checks and the web tests pass — 0dd0e3a · verified
+- [x] 1.3 The README has no estimate left — 0dd0e3a · verified
+- [x] 1.4 The required checks of the project pass — 0dd0e3a · verified
 
 #### Manual
 
