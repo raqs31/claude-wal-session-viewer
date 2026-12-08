@@ -1,10 +1,10 @@
 ---
 change_id: drop-estimated-cost
 title: Drop the estimated cost
-status: impl_reviewed
+status: archived
 created: 2026-12-08
 updated: 2026-12-08
-archived_at: null
+archived_at: 2026-12-08T18:20:54Z
 kind: light
 ---
 
