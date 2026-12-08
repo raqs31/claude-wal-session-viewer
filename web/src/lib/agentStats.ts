@@ -1,5 +1,5 @@
 import type { SessionView } from '../../../shared/api.ts'
-import { fmtDuration, fmtTokens, fmtUsd } from './tokens.ts'
+import { fmtDuration, fmtTokens } from './tokens.ts'
 
 export interface Detail {
   k: string
@@ -33,7 +33,6 @@ export function agentDetail(view: SessionView, id: string): Detail[] {
     tok('Cache read', r?.cacheRead),
     tok('Cache write 5m', r?.cacheWrite5m),
     tok('Cache write 1h', r?.cacheWrite1h),
-    { k: 'Cost (estimated)', v: fmtUsd(r ? r.cost : null), title: r && r.cost === null ? 'a model of this agent has no price' : undefined },
     { k: 'Duration', v: s ? fmtDuration(s.duration) : '—' },
     { k: 'Tool calls', v: s ? n(s.tools) : '—' },
     tok('Context at end', r ? s?.context : undefined),

@@ -99,7 +99,6 @@ const row = (input: number, output: number): StatRow => ({
   cacheWrite1h: 0,
   thinking: output,
   requests: 1,
-  cost: null,
 })
 
 test('shares: by total tokens, largest first, zero rows dropped, sums to 100', () => {

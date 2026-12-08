@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { SessionView, StatRow } from '../../../shared/api.ts'
 import { agentDetail } from './agentStats.ts'
 
-const row = (o: Partial<StatRow>): StatRow => ({ input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0, ...o })
+const row = (o: Partial<StatRow>): StatRow => ({ input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, ...o })
 
 const view = {
   id: 's',
@@ -15,7 +15,7 @@ const view = {
     models: {},
     turns: 7,
     duration: 0,
-    agents: { main: row({ input: 1234, requests: 9, cost: 0.5 }), a1: row({ output: 2_500_000, requests: 3, cost: null, cacheWrite1h: 10 }) },
+    agents: { main: row({ input: 1234, requests: 9 }), a1: row({ output: 2_500_000, requests: 3, cacheWrite1h: 10 }) },
   },
   series: { t: [], cumulative: {}, perTurn: {}, turnStarts: [] },
   agents: [
@@ -40,14 +40,13 @@ const view = {
 
 const asMap = (id: string) => Object.fromEntries(agentDetail(view, id).map((d) => [d.k, d.v]))
 
-test('main shows turns, no model, its own tokens, cost, duration and tool calls', () => {
+test('main shows turns, no model, its own tokens, duration and tool calls', () => {
   const m = asMap('main')
   assert.equal(m.Type, 'main')
   assert.equal(m.Model, '—')
   assert.equal(m.Turns, '7')
   assert.equal(m.Requests, undefined)
   assert.equal(m.Input, '1.2k')
-  assert.equal(m['Cost (estimated)'], '$0.50')
   assert.equal(m.Duration, '1m 05s')
   assert.equal(m['Tool calls'], '12')
   assert.equal(m['Context at end'], '182k')
@@ -61,7 +60,7 @@ test('main names the model only when the session used exactly one', () => {
   assert.equal(model(withModels([])), '—')
 })
 
-test('a subagent shows type, model, requests, an unpriced cost and its full token classes', () => {
+test('a subagent shows type, model, requests and its full token classes', () => {
   const d = agentDetail(view, 'a1')
   assert.deepEqual(
     d.map((x) => x.k),
@@ -75,7 +74,6 @@ test('a subagent shows type, model, requests, an unpriced cost and its full toke
       'Cache read',
       'Cache write 5m',
       'Cache write 1h',
-      'Cost (estimated)',
       'Duration',
       'Tool calls',
       'Context at end',
@@ -89,7 +87,6 @@ test('a subagent shows type, model, requests, an unpriced cost and its full toke
   assert.equal(m.Requests, '3')
   assert.equal(m.Output, '2.5M')
   assert.equal(d.find((x) => x.k === 'Output')?.title, '2,500,000')
-  assert.equal(m['Cost (estimated)'], '—')
   assert.equal(m['Tool calls'], '1,234')
   assert.equal(m['Context at end'], '45.7k')
   assert.equal(d.find((x) => x.k === 'Context at end')?.title, '45,678')
@@ -101,7 +98,6 @@ test('an agent with no request yet reads as zero requests and dashes', () => {
   assert.equal(m.Model, '—')
   assert.equal(m.Requests, '0')
   assert.equal(m.Input, '—')
-  assert.equal(m['Cost (estimated)'], '—')
   assert.equal(m.Duration, '0 ms')
   assert.equal(m['Context at end'], '—')
 })

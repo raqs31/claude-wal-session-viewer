@@ -47,7 +47,7 @@ const GOLDEN: Golden = {
           id: '149b4f57-914a-4248-b3b7-5f6f35ab44d1',
           scope: 'all',
           stats: {
-            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 },
+            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 },
             agents: {},
             models: {},
             turns: 0,
@@ -68,7 +68,7 @@ const GOLDEN: Golden = {
           id: '149b4f57-914a-4248-b3b7-5f6f35ab44d1',
           scope: 'main',
           stats: {
-            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 },
+            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 },
             agents: {},
             models: {},
             turns: 0,
@@ -87,7 +87,7 @@ const GOLDEN: Golden = {
         },
       },
       usage: {
-        totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 },
+        totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 },
         recorded: 0,
         missing: 0,
         unknown: [],
@@ -99,10 +99,10 @@ const GOLDEN: Golden = {
           id: '301167f7-f843-4c79-965b-ae99c2d50f5e',
           scope: 'all',
           stats: {
-            totals: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 },
-            agents: { main: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 } },
+            totals: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 },
+            agents: { main: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 } },
             models: {
-              'claude-sonnet-5': { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 },
+              'claude-sonnet-5': { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 },
             },
             turns: 1,
             duration: 0,
@@ -122,10 +122,10 @@ const GOLDEN: Golden = {
           id: '301167f7-f843-4c79-965b-ae99c2d50f5e',
           scope: 'main',
           stats: {
-            totals: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 },
-            agents: { main: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 } },
+            totals: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 },
+            agents: { main: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 } },
             models: {
-              'claude-sonnet-5': { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 },
+              'claude-sonnet-5': { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 },
             },
             turns: 1,
             duration: 0,
@@ -143,7 +143,7 @@ const GOLDEN: Golden = {
         },
       },
       usage: {
-        totals: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1, cost: 0.17381 },
+        totals: { input: 2, output: 409, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 42429, thinking: 0, requests: 1 },
         recorded: 0.175004,
         missing: 0,
         unknown: [],
@@ -155,7 +155,7 @@ const GOLDEN: Golden = {
           id: 'c70f5199-e71d-4ffc-986e-125dbd885dc8',
           scope: 'all',
           stats: {
-            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 },
+            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 },
             agents: {},
             models: {},
             turns: 1,
@@ -176,7 +176,7 @@ const GOLDEN: Golden = {
           id: 'c70f5199-e71d-4ffc-986e-125dbd885dc8',
           scope: 'main',
           stats: {
-            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 },
+            totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 },
             agents: {},
             models: {},
             turns: 1,
@@ -195,7 +195,7 @@ const GOLDEN: Golden = {
         },
       },
       usage: {
-        totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 },
+        totals: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 },
         recorded: 0.001194,
         missing: 0,
         unknown: [],
@@ -215,10 +215,9 @@ const GOLDEN: Golden = {
               cacheWrite1h: 29721,
               thinking: 340,
               requests: 15,
-              cost: 0.6106931000000001,
             },
             agents: {
-              main: { input: 16, output: 3135, cacheRead: 543178, cacheWrite5m: 0, cacheWrite1h: 29721, thinking: 189, requests: 6, cost: 0.40916759999999996 },
+              main: { input: 16, output: 3135, cacheRead: 543178, cacheWrite5m: 0, cacheWrite1h: 29721, thinking: 189, requests: 6 },
               a6c7ff04911c76bce: {
                 input: 20,
                 output: 3840,
@@ -227,7 +226,6 @@ const GOLDEN: Golden = {
                 cacheWrite1h: 0,
                 thinking: 151,
                 requests: 9,
-                cost: 0.2015255,
               },
             },
             models: {
@@ -239,7 +237,6 @@ const GOLDEN: Golden = {
                 cacheWrite1h: 29721,
                 thinking: 189,
                 requests: 6,
-                cost: 0.40916759999999996,
               },
               'claude-sonnet-5-5': {
                 input: 20,
@@ -249,7 +246,6 @@ const GOLDEN: Golden = {
                 cacheWrite1h: 0,
                 thinking: 151,
                 requests: 9,
-                cost: 0.2015255,
               },
             },
             turns: 3,
@@ -300,9 +296,9 @@ const GOLDEN: Golden = {
           id: 'd01c2dfc-0a01-4e1f-825a-5b0462780f18',
           scope: 'main',
           stats: {
-            totals: { input: 16, output: 3135, cacheRead: 543178, cacheWrite5m: 0, cacheWrite1h: 29721, thinking: 189, requests: 6, cost: 0.40916759999999996 },
+            totals: { input: 16, output: 3135, cacheRead: 543178, cacheWrite5m: 0, cacheWrite1h: 29721, thinking: 189, requests: 6 },
             agents: {
-              main: { input: 16, output: 3135, cacheRead: 543178, cacheWrite5m: 0, cacheWrite1h: 29721, thinking: 189, requests: 6, cost: 0.40916759999999996 },
+              main: { input: 16, output: 3135, cacheRead: 543178, cacheWrite5m: 0, cacheWrite1h: 29721, thinking: 189, requests: 6 },
             },
             models: {
               'claude-opus-5-5': {
@@ -313,7 +309,6 @@ const GOLDEN: Golden = {
                 cacheWrite1h: 29721,
                 thinking: 189,
                 requests: 6,
-                cost: 0.40916759999999996,
               },
             },
             turns: 3,
@@ -355,7 +350,7 @@ const GOLDEN: Golden = {
           id: 'd01c2dfc-0a01-4e1f-825a-5b0462780f18',
           scope: 'agent:a6c7ff04911c76bce',
           stats: {
-            totals: { input: 20, output: 3840, cacheRead: 329890, cacheWrite5m: 38843, cacheWrite1h: 0, thinking: 151, requests: 9, cost: 0.2015255 },
+            totals: { input: 20, output: 3840, cacheRead: 329890, cacheWrite5m: 38843, cacheWrite1h: 0, thinking: 151, requests: 9 },
             agents: {
               a6c7ff04911c76bce: {
                 input: 20,
@@ -365,7 +360,6 @@ const GOLDEN: Golden = {
                 cacheWrite1h: 0,
                 thinking: 151,
                 requests: 9,
-                cost: 0.2015255,
               },
             },
             models: {
@@ -377,7 +371,6 @@ const GOLDEN: Golden = {
                 cacheWrite1h: 0,
                 thinking: 151,
                 requests: 9,
-                cost: 0.2015255,
               },
             },
             turns: 1,
@@ -417,7 +410,7 @@ const GOLDEN: Golden = {
         },
       },
       usage: {
-        totals: { input: 36, output: 6975, cacheRead: 873068, cacheWrite5m: 38843, cacheWrite1h: 29721, thinking: 340, requests: 15, cost: 0.6106931000000001 },
+        totals: { input: 36, output: 6975, cacheRead: 873068, cacheWrite5m: 38843, cacheWrite1h: 29721, thinking: 340, requests: 15 },
         recorded: 20.143822999999998,
         missing: 0,
         unknown: [],
@@ -425,7 +418,7 @@ const GOLDEN: Golden = {
     },
   },
   usageAll: {
-    totals: { input: 38, output: 7384, cacheRead: 873068, cacheWrite5m: 38843, cacheWrite1h: 72150, thinking: 340, requests: 16, cost: 0.7845031000000001 },
+    totals: { input: 38, output: 7384, cacheRead: 873068, cacheWrite5m: 38843, cacheWrite1h: 72150, thinking: 340, requests: 16 },
     recorded: 20.320020999999997,
     missing: 0,
     unknown: ['x'],

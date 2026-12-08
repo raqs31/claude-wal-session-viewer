@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { isAllowedString } from './make-fixture.ts'
-import { aggregate, createParser, type Pricing, type UsageRecord } from './transcripts.ts'
+import { aggregate, createParser, type UsageRecord } from './transcripts.ts'
 
 // biome-ignore lint/suspicious/noExplicitAny: raw fixture entries are schemaless JSON
 type E = Record<string, any>
@@ -15,7 +15,6 @@ const SUB = 'a6c7ff04911c76bce'
 const mainBytes = readFileSync(join(DIR, `${MAIN}.jsonl`))
 const subBytes = readFileSync(join(DIR, MAIN, 'subagents', `agent-${SUB}.jsonl`))
 const subMeta = JSON.parse(readFileSync(join(DIR, MAIN, 'subagents', `agent-${SUB}.meta.json`), 'utf8')) as E
-const pricing = JSON.parse(readFileSync(join(import.meta.dirname, 'pricing.json'), 'utf8')) as Pricing
 const entries = (b: Buffer): E[] =>
   b
     .toString()
@@ -211,9 +210,9 @@ test('the Agent item links to its subagent, whose usage lands on the spawning tu
   assert.ok(sub.items.every((i) => i.turn === 2 && i.agent === SUB))
 
   const sum = (rs: UsageRecord[]): number => rs.reduce((n, r) => n + r.output, 0)
-  const all = aggregate(records, 'all', pricing, main.turnStarts)
+  const all = aggregate(records, 'all', main.turnStarts)
   assert.equal(all.series.perTurn.output[2], sum(main.usage.filter((r) => r.turn === 2)) + sum(sub.usage))
-  const agent = aggregate(records, `agent:${SUB}`, pricing, main.turnStarts)
+  const agent = aggregate(records, `agent:${SUB}`, main.turnStarts)
   assert.equal(agent.stats.turns, 1)
   // Turn i + 1 starts at turnStarts[i] in every scope, so perTurn and turnStarts stay aligned.
   assert.deepEqual(agent.series.turnStarts, main.turnStarts)
@@ -318,39 +317,13 @@ test('a chunk split inside a multibyte character, a 700 KB block and junk lines'
   assert.deepEqual(item.src, [9, line.length - 10])
 })
 
-test('aggregate: exact cost for priced models, null when any model is unpriced', () => {
-  const rec = (model: string, agent = 'main', t = 0): UsageRecord => ({
-    id: `${model}${t}`,
-    t,
-    agent,
-    model,
-    turn: 0,
-    input: 1e6,
-    output: 1e6,
-    cacheRead: 1e6,
-    cacheWrite5m: 1e6,
-    cacheWrite1h: 1e6,
-    thinking: 1e6,
-  })
-  const p = must(pricing.models['claude-opus-5-5'])
-  const unit = p.input + p.output + p.cacheRead + p.cacheWrite5m + p.cacheWrite1h
-  const priced = aggregate([rec('claude-opus-5-5')], 'all', pricing, [])
-  assert.ok(Math.abs(must(priced.stats.totals.cost) - unit) < 1e-9)
-  const mixed = aggregate([rec('claude-opus-5-5', 'main', 1), rec('claude-unpriced', 'main', 2)], 'all', pricing, [])
-  assert.equal(mixed.stats.totals.cost, null)
-  assert.ok(Math.abs(must(must(mixed.stats.models['claude-opus-5-5']).cost) - unit) < 1e-9)
-  assert.equal(must(mixed.stats.models['claude-unpriced']).cost, null)
-  assert.equal(mixed.stats.totals.requests, 2)
-})
-
 test('aggregate: scopes partition requests; series are ascending and sum to the totals', () => {
   const { main, records } = open()
-  const all = aggregate(records, 'all', pricing, main.turnStarts)
-  const m = aggregate(records, 'main', pricing, main.turnStarts)
-  const a = aggregate(records, `agent:${SUB}`, pricing, main.turnStarts)
+  const all = aggregate(records, 'all', main.turnStarts)
+  const m = aggregate(records, 'main', main.turnStarts)
+  const a = aggregate(records, `agent:${SUB}`, main.turnStarts)
   assert.equal(all.stats.totals.requests, m.stats.totals.requests + a.stats.totals.requests)
   assert.deepEqual(Object.keys(all.stats.agents).sort(), ['a6c7ff04911c76bce', 'main'])
-  assert.equal(typeof all.stats.totals.cost, 'number')
   assert.equal(all.stats.turns, 3)
   const t = all.series.t
   assert.ok(t.every((x, i) => i === 0 || x >= must(t[i - 1])))

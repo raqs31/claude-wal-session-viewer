@@ -69,16 +69,6 @@ interface TranscriptMeta {
   costUsd: number | null
   costByModel: Record<string, number>
 }
-interface Price {
-  input: number
-  output: number
-  cacheWrite5m: number
-  cacheWrite1h: number
-  cacheRead: number
-}
-export interface Pricing {
-  models: Record<string, Price>
-}
 
 const MAX = 200
 export const LAST_TEXT = 2000
@@ -314,12 +304,9 @@ export type Parser = ReturnType<typeof createParser>
 const KEYS = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h', 'thinking'] as const
 const ADDITIVE: AdditiveKey[] = ['input', 'output', 'cacheRead', 'cacheWrite5m', 'cacheWrite1h']
 
-const costOf = (u: Usage, p: Price | undefined): number | null =>
-  p ? (u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite5m * p.cacheWrite5m + u.cacheWrite1h * p.cacheWrite1h) / 1e6 : null
-
 const inScope = (agent: string, scope: Scope): boolean => scope === 'all' || (scope === 'main' ? agent === 'main' : agent === scope.slice('agent:'.length))
 
-const row = (): StatRow => ({ input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0, cost: 0 })
+const row = (): StatRow => ({ input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, requests: 0 })
 const rowOf = (rows: Record<string, StatRow>, key: string): StatRow => {
   let r = rows[key]
   if (!r) {
@@ -328,10 +315,9 @@ const rowOf = (rows: Record<string, StatRow>, key: string): StatRow => {
   }
   return r
 }
-const addTo = (r: StatRow, u: UsageRecord, cost: number | null): void => {
+const addTo = (r: StatRow, u: UsageRecord): void => {
   for (const k of KEYS) r[k] += u[k]
   r.requests++
-  r.cost = r.cost === null || cost === null ? null : r.cost + cost
 }
 const columns = (n: number): Record<AdditiveKey, number[]> =>
   Object.fromEntries(ADDITIVE.map((k) => [k, Array<number>(n).fill(0)])) as Record<AdditiveKey, number[]>
@@ -340,7 +326,6 @@ const columns = (n: number): Record<AdditiveKey, number[]> =>
 export const aggregate = (
   records: UsageRecord[],
   scope: Scope,
-  pricing: Pricing,
   turnStarts: number[],
   compacts: Compact[] = [],
 ): { stats: SessionStats; series: SessionSeries } => {
@@ -354,10 +339,9 @@ export const aggregate = (
   const perTurn = columns(turnStarts.length + 1)
   const worked = new Set<number>()
   for (const r of rs) {
-    const cost = costOf(r, pricing.models[r.model])
-    addTo(totals, r, cost)
-    addTo(rowOf(agents, r.agent), r, cost)
-    addTo(rowOf(models, r.model), r, cost)
+    addTo(totals, r)
+    addTo(rowOf(agents, r.agent), r)
+    addTo(rowOf(models, r.model), r)
     t.push(r.t)
     for (const k of ADDITIVE) {
       cumulative[k].push((cumulative[k].at(-1) ?? 0) + r[k])
