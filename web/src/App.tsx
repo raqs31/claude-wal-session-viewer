@@ -7,7 +7,8 @@ import { Sidebar } from './components/Sidebar.tsx'
 import { TrashTab } from './components/TrashTab.tsx'
 import { UsageTiles } from './components/UsageTiles.tsx'
 import { EMPTY_FILTERS, type Filters } from './lib/params.ts'
-import { defaultFilter, filterRows, inDates, type SidebarFilter } from './lib/sidebar.ts'
+import { filteredOut } from './lib/pick.ts'
+import { defaultFilter, filterRows, type SidebarFilter } from './lib/sidebar.ts'
 import type { Sort } from './lib/sort.ts'
 import { FORMATS } from './lib/tree.ts'
 import { VIEWS } from './useEvents.ts'
@@ -57,9 +58,9 @@ export function App() {
   const { pick, toggle, clear, forget, drop, unpick } = usePick(rows, list.listedAt)
   useEffect(() => {
     if (pick === null) return
-    const out = list.sessions.filter((s) => pick.includes(s.id) && !inDates(s, sbFilter)).map((s) => s.id)
+    const out = filteredOut(pick, list.sessions, listed)
     if (out.length) unpick(out)
-  }, [pick, list.sessions, sbFilter, unpick])
+  }, [pick, list.sessions, listed, unpick])
   const unseen = useUnseen(rows, pick ?? NONE)
   // null until the first list lands and the newest session is preselected, so no hook queries all sessions on startup.
   const ids = pick
