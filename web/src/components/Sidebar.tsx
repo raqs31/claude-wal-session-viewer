@@ -379,6 +379,20 @@ export function Sidebar({
             />
           </div>
         </div>
+        {pickedRows.length > 0 && (
+          <ul className="sb-p" aria-label="Picked sessions">
+            {pickedRows.map((r) => (
+              <li key={r.id} title={`${r.project.cwd ?? r.project.slug}\n${r.id}`}>
+                <span className="dot" style={{ background: r.live ? 'var(--cat-session)' : 'var(--grid)' }} />
+                <span className="n">{r.title || short(r.id)}</span>
+                <span className="id">{short(r.id)}</span>
+                <button type="button" aria-label={`Unpick ${r.title || short(r.id)}`} onClick={() => toggle(r.id)}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <div
         className="sb-list"
