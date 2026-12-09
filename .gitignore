@@ -7,3 +7,4 @@
 /.ai/logs/
 .idea
 /.playwright-mcp/
+.ai/**/drafts/
