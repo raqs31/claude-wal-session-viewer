@@ -183,6 +183,32 @@ try {
     console.log(`build             ${Math.round(performance.now() - started)} ms`)
     check('every session built', status?.built === FILES && status.total === FILES && status.stale.length === 0, JSON.stringify(status))
 
+    // Latency of a cheap warm /session seen from outside: a blocked event loop delays each probe by the stall.
+    const PROBE = sid(FILES - 1)
+    const probeOnce = async (): Promise<number> => {
+      const t = performance.now()
+      await (await fetch(`${BASE}/session?id=${PROBE}`)).text()
+      return performance.now() - t
+    }
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const quantiles = (xs: number[]): string => {
+      const sorted = [...xs].sort((a, b) => a - b)
+      const p99 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.99) - 1)] ?? 0
+      return `${Math.round(p99)}/${Math.round(sorted.at(-1) ?? 0)} ms (${xs.length} probes)`
+    }
+    await probeOnce()
+    const idle: number[] = []
+    for (let i = 0; i < 50; i++) {
+      idle.push(await probeOnce())
+      await pause(100)
+    }
+    console.log(`idle loop p99/max ${quantiles(idle)}`)
+
+    // Before any other request opens these sessions in the store.
+    const usageIds = (from: number): string => Array.from({ length: 8 }, (_, i) => sid(from + i)).join(',')
+    const usage = await timed<unknown>(`/usage?ids=${usageIds(1)}`)
+    console.log(`/usage cold 8     ${usage.ms} ms`)
+
     // Best of three cold listings: a single one is at the mercy of whatever else loads the host.
     // A new mtime on every file misses the list's size+mtime cache, so each run rereads all tails.
     let list: { ms: number; body: SessionList } | undefined
@@ -201,7 +227,20 @@ try {
       `got ${list.body.sessions.length}`,
     )
 
-    const cold = await timed<SessionView>(`/session?id=${MAIN}`)
+    // The cold pick runs while probes continue, so the delay it causes shows in the probe latencies.
+    let picking = true
+    const under: number[] = []
+    const probing = (async () => {
+      do {
+        under.push(await probeOnce())
+        await pause(10)
+      } while (picking || under.length < 10)
+    })()
+    const [cold] = await Promise.all([timed<SessionView>(`/session?id=${MAIN}`), timed<unknown>(`/usage?ids=${usageIds(9)}`)]).finally(() => {
+      picking = false
+    })
+    await probing
+    console.log(`loop under pick p99/max ${quantiles(under)}`)
     console.log(`/session cold     ${cold.ms} ms`)
     check('/session cold ≤ 1.5 s', cold.ms <= 1500)
     // A dropped or doubled boundary prompt would shift the count.

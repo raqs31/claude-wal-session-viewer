@@ -6,6 +6,7 @@
 // transcript with a reply and a result for every call, so the token join has numbers for every row but the last.
 
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { get as httpGet } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FirstPage, ObserverStatus, Row } from '../shared/api.ts'
@@ -29,6 +30,9 @@ const EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUse', 'UserPromptSubmit', 
 const TOOLS = ['Bash', 'Read', 'Edit', 'Grep', 'Write', 'Task']
 const T0 = Date.parse('2026-09-01T00:00:00Z')
 const STEP_MS = 800
+// Every third block of 10 lines has its timestamps reversed, so file order differs from time order for part of each
+// WAL, as on real data. Without it the bench cannot show what a q scan pays for visiting rows out of file order.
+const timeIdx = (i: number): number => (Math.floor(i / 10) % 3 === 0 ? i - (i % 10) + 9 - (i % 10) : i)
 
 // "needle" appears in every 5th line (frequent) and "haystackrare" in exactly one.
 const filler = 'lorem ipsum dolor sit amet zażółć gęślą jaźń — '.repeat(20)
@@ -40,7 +44,7 @@ const record = (i: number, text: string): string => {
   const payload: Record<string, unknown> = { text }
   // The response is what a call row holds for `q`: only the call rows of every 5th line match "needle" in it.
   if (isPost(i)) payload.tool_response = i % 5 === 0 ? 'ok needle' : 'ok'
-  const rec: Record<string, unknown> = { ts: new Date(T0 + i * STEP_MS).toISOString(), event, session_id: `s${i % 7}`, payload }
+  const rec: Record<string, unknown> = { ts: new Date(T0 + timeIdx(i) * STEP_MS).toISOString(), event, session_id: `s${i % 7}`, payload }
   // A real id on every tool row, so RSS includes the per-entry tuid the index keeps.
   if (event.includes('Tool')) Object.assign(rec, { tool_name: TOOLS[i % TOOLS.length], tool_use_id: tuidOf(i) })
   if (event === 'PostToolUse') rec.duration_ms = (i * 37) % 4000
@@ -52,7 +56,7 @@ const record = (i: number, text: string): string => {
 const OUT = (i: number): number => 20 + ((i * 53) % 1200)
 const RES = (i: number): number => (i * 31) % 3000
 const exchange = (i: number, prompt: number): string => {
-  const ts = new Date(T0 + i * STEP_MS).toISOString()
+  const ts = new Date(T0 + timeIdx(i) * STEP_MS).toISOString()
   const reply = {
     type: 'assistant',
     uuid: `a-${i}`,
@@ -144,8 +148,45 @@ try {
 
   const ALL = ids.join(',')
   const idsQ = `/events?ids=${ALL}`
-  // Indexes are built lazily, so the first request pays for them and is not timed.
+  // Latency of a cheap warm /session seen from outside: a blocked event loop delays each probe by the stall. Each probe
+  // has its own connection, so it is not queued behind the pooled /events request; a failed probe still counts as a sample.
+  const PROBE = ids[SESSIONS - 1]
+  const probeOnce = (): Promise<number> =>
+    new Promise((resolve) => {
+      const t = performance.now()
+      const done = (): void => resolve(performance.now() - t)
+      const req = httpGet(`${BASE}/session?id=${PROBE}`, { agent: false }, (res) => {
+        res.resume()
+        res.on('end', done)
+        res.on('error', done)
+      })
+      req.on('error', done)
+    })
+  const quantiles = (xs: number[]): string => {
+    const sorted = [...xs].sort((a, b) => a - b)
+    const p99 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.99) - 1)] ?? 0
+    return `${Math.round(p99)}/${Math.round(sorted.at(-1) ?? 0)} ms (${xs.length} probes)`
+  }
+  await probeOnce()
+  const idle: number[] = []
+  for (let i = 0; i < 50; i++) {
+    idle.push(await probeOnce())
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  console.log(`idle loop p99/max ${quantiles(idle)}`)
+  // Indexes are built lazily, so the first request pays for them and is not timed. It is the cold one, so the probes run while it does.
+  const under: number[] = []
+  let probing = true
+  const probes = (async () => {
+    while (probing) {
+      under.push(await probeOnce())
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  })()
   await timed(idsQ)
+  probing = false
+  await probes
+  console.log(`loop under cold events p99/max ${quantiles(under)}`)
   const first = await timed(idsQ)
   console.log(`first page      ${first.ms} ms`)
   check('total equals generated rows', first.body.total === totalLines + callRows, `total ${first.body.total}`)
@@ -161,7 +202,7 @@ try {
   }
   check(
     'record across 8 MB boundary intact',
-    edge.body.total === 1 && edgeRow?.t === T0 + boundarySeq * STEP_MS && (rec.payload?.text?.endsWith('żboundary') ?? false),
+    edge.body.total === 1 && edgeRow?.t === T0 + timeIdx(boundarySeq) * STEP_MS && (rec.payload?.text?.endsWith('żboundary') ?? false),
     JSON.stringify(rec).slice(-40),
   )
 
@@ -169,10 +210,13 @@ try {
   console.log(`q (rare) query  ${q.ms} ms`)
   check(
     'q hits exactly the seeded record',
-    q.body.total === 1 && q.body.rows[0]?.t === T0 + RARE_LINE * STEP_MS && q.body.rows[0]?.sess === ids[RARE_SESSION],
+    q.body.total === 1 && q.body.rows[0]?.t === T0 + timeIdx(RARE_LINE) * STEP_MS && q.body.rows[0]?.sess === ids[RARE_SESSION],
     `total ${q.body.total}`,
   )
   check('q query ≤ 3 s', q.ms <= 3000)
+
+  const common = await timed(`${idsQ}&q=needle`)
+  console.log(`q common 5 sessions ${common.ms} ms`)
 
   const deep = await timed(`${idsQ}&q=needle&limit=200`)
   const page = await timed(`${idsQ}&q=needle&limit=200&before=${deep.body.next}`)

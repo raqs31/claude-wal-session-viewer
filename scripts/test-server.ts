@@ -18,14 +18,18 @@ export const startServer = (args: string[], env: Record<string, string> = {}): P
   // A test that throws skips its own cleanup; an orphan would hold the inherited stderr and hang `node --test`.
   process.once('exit', () => server.kill())
   return new Promise((resolve, reject) => {
-    createInterface({ input: server.stdout }).on('line', (l) => {
-      const base = /^wal viewer:\s+(http:\/\/\S+)/.exec(l)?.[1]
-      if (base) resolve({ server, base })
-    })
-    server.once('exit', (code) => reject(new Error(`server exited (${code}) before listening`)))
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       server.kill()
       reject(new Error('server never listened'))
-    }, 30_000).unref()
+    }, 30_000)
+    timer.unref()
+    createInterface({ input: server.stdout }).on('line', (l) => {
+      const base = /^wal viewer:\s+(http:\/\/\S+)/.exec(l)?.[1]
+      if (base) {
+        clearTimeout(timer)
+        resolve({ server, base })
+      }
+    })
+    server.once('exit', (code) => reject(new Error(`server exited (${code}) before listening`)))
   })
 }
