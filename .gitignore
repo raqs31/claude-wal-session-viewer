@@ -8,3 +8,17 @@
 .idea
 /.playwright-mcp/
 .ai/**/drafts/
+
+# repo-clean: local, generated and archived ticket board files
+.ai/lessons/
+.ai/**/__pycache__/
+.ai/**/graph.html
+.ai/**/graph.json
+.ai/**/graph.mmd
+.ai/evals/**/transcripts/
+.ai/evals/**/outputs/
+.ai/evals/**/runs/
+.ai/archive/**/tickets/
+.ai/archive/**/tickets-*/
+.ai/changes/**/tickets/
+.ai/changes/**/tickets-*/
