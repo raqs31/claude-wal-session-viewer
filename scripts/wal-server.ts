@@ -28,7 +28,7 @@ import type {
   WalRecord,
 } from '../shared/api.ts'
 import { marked } from '../shared/clamp.ts'
-import { createDiscovery } from './discovery.ts'
+import { createDiscovery, hotIds } from './discovery.ts'
 import { fullCall } from './full-call.ts'
 import { createObserver, pipeOf, rebuild, syncAll, syncBudget, targetFile } from './observer.ts'
 import { createStore, parseScope, type Session, validId } from './sessions.ts'
@@ -458,35 +458,60 @@ const sweep = (listed: Set<string>): void => {
   }
 }
 
+// WAL_COLD_MS exists for tests and benches only: a test sees a cold pass without a 30 s wait, a bench times the hot
+// tick alone.
+const COLD_MS = Number(process.env.WAL_COLD_MS) || 30_000
+
+const built = (id: string): boolean => (writer.state(id) ? writer.built(id) : seen.has(id))
+// A session in a dir another server holds is never synced here, so it would stay hot every tick; the cold pass asks
+// for its lock again.
+const settled = (id: string): boolean => built(id) || elsewhere(dirOf(id))
+
 /**
- * The background build: once a second, every discovered session in a dir this server holds (or can take) the lock
- * of is synced, in slices of SLICE_MS with a yield between them, so requests stay fast. Sessions in another server's
- * dirs are skipped. The first tick waits a full TICK_MS after the start.
+ * Syncs each id in a dir this server holds (or can take) the lock of, in slices of SLICE_MS with a yield between
+ * them, so requests stay fast. Ids in another server's dirs are skipped.
+ */
+const pass = async (ids: string[]): Promise<void> => {
+  // `done` after the session's last slice in this tick: a session that stops moving waits for the next tick.
+  const last = new Map<string, number>()
+  for (let i = 0; i < ids.length; ) {
+    const deadline = Date.now() + SLICE_MS
+    while (i < ids.length && Date.now() < deadline) {
+      const id = ids[i] as string
+      const dir = dirOf(id)
+      if (dir === null || !hold(dir)) {
+        i++
+        continue
+      }
+      const p = syncAll(observer, [id], deadline - Date.now())[id] ?? pipeOf(observer, id)
+      seen.add(id)
+      if (p.stale !== null || p.done >= p.total || last.get(id) === p.done) i++
+      else last.set(id, p.done)
+    }
+    await new Promise((r) => setImmediate(r))
+  }
+}
+
+/**
+ * The background build. Each TICK_MS, a hot tick syncs the ids of the newest list that are live, busy or not built
+ * (less those in another server's dirs).
+ * Every COLD_MS, and while no list exists, a cold pass runs in place of the hot tick: a fresh list, a sync of every
+ * id, then the sweep. The sweep gets only the full set of a cold pass: given the hot set, every other target would
+ * look like an orphan. The first tick waits a full TICK_MS after the start.
  */
 const build = async (): Promise<void> => {
+  let coldAt = Number.NEGATIVE_INFINITY
   for (;;) {
     await new Promise((r) => setTimeout(r, TICK_MS))
     try {
-      const ids = discovery.list().sessions.map((s) => s.id)
-      // `done` after the session's last slice in this tick: a session that stops moving waits for the next tick.
-      const last = new Map<string, number>()
-      for (let i = 0; i < ids.length; ) {
-        const deadline = Date.now() + SLICE_MS
-        while (i < ids.length && Date.now() < deadline) {
-          const id = ids[i] as string
-          const dir = dirOf(id)
-          if (dir === null || !hold(dir)) {
-            i++
-            continue
-          }
-          const p = syncAll(observer, [id], deadline - Date.now())[id] ?? pipeOf(observer, id)
-          seen.add(id)
-          if (p.stale !== null || p.done >= p.total || last.get(id) === p.done) i++
-          else last.set(id, p.done)
-        }
-        await new Promise((r) => setImmediate(r))
+      const newest = discovery.latest()
+      if (newest !== null && Date.now() - coldAt < COLD_MS) await pass(hotIds(newest, settled))
+      else {
+        coldAt = Date.now()
+        const ids = discovery.list().sessions.map((s) => s.id)
+        await pass(ids)
+        sweep(new Set(ids))
       }
-      sweep(new Set(ids))
     } catch (err) {
       console.error(`wal-server: build: ${(err as Error).message}`)
     }
@@ -506,7 +531,7 @@ const observerStatus = (): ObserverStatus => {
     // `done` can stay short of `total` for good: a torn last line is not read until its newline lands.
     const p = writer.state(id)
     if (p && p.stale !== null) status.stale.push({ id, reason: p.stale })
-    else if (p ? writer.built(id) : seen.has(id)) status.built++
+    else if (built(id)) status.built++
     else status.building.push(id)
   }
   return status

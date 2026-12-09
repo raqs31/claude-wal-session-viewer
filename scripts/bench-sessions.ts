@@ -139,8 +139,11 @@ try {
     agentRequests += a.requests
     writeFileSync(`${base}.meta.json`, JSON.stringify({ agentType: 'general-purpose', description: `agent ${id}`, toolUseId: call, model: 'sonnet' }))
   }
-  const walLine = (session: string): string =>
-    `${JSON.stringify({ ts: new Date(T0).toISOString(), workspace: PROJECT, event: 'SessionStart', session_id: session })}\n`
+  const walLine = (session: string, event = 'SessionStart'): string =>
+    `${JSON.stringify({ ts: new Date(T0).toISOString(), workspace: PROJECT, event, session_id: session })}\n`
+  // Only the picked sessions (the 16 MB one, the /usage ones, the probe) stay live; a SessionEnd makes every other
+  // session idle whatever its mtime, so the hot set holds what a real user's does, not all 300.
+  const picked = (i: number): boolean => i <= 16 || i === FILES - 1
   writeFileSync(join(mainDir, `${MAIN}.wal.jsonl`), walLine(MAIN))
   const listed = [join(mainDir, `${MAIN}.jsonl`)]
   // Odd files go to the workspace, even ones to --source. Sizes cycle 10 KB – 600 KB, so some tails
@@ -152,7 +155,7 @@ try {
     const file = join(folder, `${sid(i)}.jsonl`)
     listed.push(file)
     transcript(file, sid(i), 10 * 1024 + ((i * 37) % 60) * 10 * 1024)
-    writeFileSync(join(folder, `${sid(i)}.wal.jsonl`), walLine(sid(i)))
+    writeFileSync(join(folder, `${sid(i)}.wal.jsonl`), walLine(sid(i)) + (picked(i) ? '' : walLine(sid(i), 'SessionEnd')))
   }
 
   const check = (label: string, ok: boolean, detail = ''): void => {
@@ -169,7 +172,9 @@ try {
   console.log(
     `bench-sessions: main ${(big.bytes / 1048576).toFixed(1)} MB + ${AGENTS} subagents ${(agentBytes / 1048576).toFixed(1)} MB, ${FILES} session files`,
   )
-  const { server, base: BASE } = await startServer([`--source=${join(dir, 'extra-src')}`], { HOME: dir })
+  // No cold pass after the first, which builds every session: a later one could fall in the idle probes, which time
+  // the hot tick.
+  const { server, base: BASE } = await startServer([`--source=${join(dir, 'extra-src')}`], { HOME: dir, WAL_COLD_MS: '3600000' })
   try {
     // A request syncs a session for at most 150 ms, so the first /session of the 16 MB transcript would show a part of
     // it. The stats check below needs the whole transcript, so the build ends first.
@@ -203,6 +208,8 @@ try {
       await pause(100)
     }
     console.log(`idle loop p99/max ${quantiles(idle)}`)
+    const idleMax = Math.max(...idle)
+    check('idle loop max < 50 ms', idleMax < 50, `${Math.round(idleMax)} ms`)
 
     // Before any other request opens these sessions in the store.
     const usageIds = (from: number): string => Array.from({ length: 8 }, (_, i) => sid(from + i)).join(',')

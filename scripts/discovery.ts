@@ -158,6 +158,10 @@ export const snapshotsOf = (path: string): string[] => {
   }
 }
 
+/** The ids worth a rebuild each tick: live or busy in the newest list, plus every id that is not built yet. */
+export const hotIds = (list: SessionList | null, built: (id: string) => boolean): string[] =>
+  list ? list.sessions.filter((s) => s.live || s.busy || !built(s.id)).map((s) => s.id) : []
+
 export const createDiscovery = (extra: string[]) => {
   const where = new Map<string, Found>()
   // Ids no walk found, kept until the next list() so a stream tick on one does not rescan every source.
@@ -370,6 +374,8 @@ export const createDiscovery = (extra: string[]) => {
     return [...byReal.values()]
   }
 
+  let newest: SessionList | null = null
+
   const list = (): SessionList => {
     const { sources, found } = walk()
     const now = Date.now()
@@ -385,8 +391,12 @@ export const createDiscovery = (extra: string[]) => {
       })
       .filter((r) => r !== null)
       .sort((a, b) => b.last - a.last)
-    return { sources, sessions, legacy: legacyOf(sessions).length }
+    newest = { sources, sessions, legacy: legacyOf(sessions).length }
+    return newest
   }
+
+  /** The result of the last `list()`, null before the first; it scans nothing and has none of its side effects. */
+  const latest = (): SessionList | null => newest
 
   /** Pre-per-session WAL files, found through the cwd of every discovered transcript. */
   const legacyFiles = (): string[] => legacyOf(list().sessions)
@@ -406,7 +416,7 @@ export const createDiscovery = (extra: string[]) => {
     for (const m of [heads, wals]) for (const p of m.keys()) if (basename(p) === `${id}.jsonl` || basename(p) === `${id}.wal.jsonl`) m.delete(p)
   }
 
-  return { sources: () => sources(extra), list, locate, find, drop, head, legacyFiles }
+  return { sources: () => sources(extra), list, latest, locate, find, drop, head, legacyFiles }
 }
 
 export type Discovery = ReturnType<typeof createDiscovery>

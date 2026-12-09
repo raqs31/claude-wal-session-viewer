@@ -188,6 +188,7 @@ const readAt = (fd: number, off: number, len: number): Buffer => {
  * last line waits for its newline. Returns the next line start, or null when the file went away after its stat.
  */
 const lines = (path: string, from: number, size: number, deadline: number, each: (line: Buffer, off: number) => void): number | null => {
+  if (from >= size) return from
   let off = from
   let fd: number
   try {

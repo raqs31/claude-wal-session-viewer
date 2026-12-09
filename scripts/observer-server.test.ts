@@ -7,11 +7,12 @@
 // started before any projects dir exists. Then torn last lines still count as built, and a dir whose lock cannot be
 // taken is logged once. Last, a purge leaves a target in a dir another server holds and the owner removes it later, a
 // trashed session keeps its target, an unreadable projects dir, slug dir or trash dir keeps every target, and a failed
-// append is not built.
+// append is not built. Then the hot set: what an idle session gets (a new session, a subagent, a replaced WAL, a trash)
+// takes effect by the next cold pass, and a picked session sees a shrunk or replaced source from its 250 ms stream tick.
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +36,10 @@ const wal = (event: string): string => `${JSON.stringify({ ts: new Date(++clock)
 const userLine = (uuid: string): string =>
   `${JSON.stringify({ type: 'user', uuid, timestamp: new Date(++clock).toISOString(), message: { role: 'user', content: `prompt ${uuid}` } })}\n`
 
+// A cold pass every tick, as the loop ran before the hot set: the tests that wait on the loop for a session nobody
+// picked, or on the sweep, keep their timings.
+const COLD = { WAL_COLD_MS: '1000' }
+
 const [S1, S2, S3] = [sid(1), sid(2), sid(3)]
 // No WAL: its rows come from the transcript.
 const N1 = sid(4)
@@ -44,7 +49,7 @@ for (const id of [S1, S2, S3]) {
 }
 writeFileSync(trOf(N1), userLine('n1-u1') + userLine('n1-u2'))
 
-const { server, base } = await startServer([], { HOME: dir })
+const { server, base } = await startServer([], { HOME: dir, ...COLD })
 let second: Awaited<ReturnType<typeof startServer>> | null = null
 after(() => {
   server.kill()
@@ -161,7 +166,7 @@ test('a second server is read-only: it serves the targets, reports stale without
   writeFileSync(trOf(N1), userLine('n1-u3'))
   await until('the stale transcript', async () => ((await status()).stale.some((x) => x.id === N1) ? true : null))
 
-  second = await startServer([], { HOME: dir })
+  second = await startServer([], { HOME: dir, ...COLD })
   const s = await status(second.base)
   assert.equal(s.owner, false)
   const r = await post(second.base, '/rebuild', { ids: [S1] })
@@ -272,7 +277,7 @@ test('a source added after the start is locked before its first write, and skipp
 test('with no projects dir at start, the server owns nothing until one appears, then locks it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'walobslate.'))
   mkdirSync(join(home, '.claude'))
-  const late = await startServer([], { HOME: home })
+  const late = await startServer([], { HOME: home, ...COLD })
   try {
     assert.deepEqual(await status(late.base), { owner: false, total: 0, built: 0, building: [], stale: [], elsewhere: 0 })
     assert.equal((await post(late.base, '/rebuild', { ids: [S1] })).status, 409)
@@ -304,7 +309,7 @@ test('torn last lines count as built, and a dir whose lock cannot be taken is lo
   writeFileSync(join(p, `${T1}.wal.jsonl`), `${wal('SessionStart')}{"ts":"2026`)
   // No WAL, and a transcript cut mid-line.
   writeFileSync(join(p, `${T2}.jsonl`), `${userLine('t2-u1')}{"type":"us`)
-  const torn = await startServer([], { HOME: home })
+  const torn = await startServer([], { HOME: home, ...COLD })
   const out: string[] = []
   createInterface({ input: torn.server.stdout as NodeJS.ReadableStream }).on('line', (l) => out.push(l))
   try {
@@ -339,7 +344,7 @@ test('purge keeps the target in a dir another server holds, and the owner remove
   writeFileSync(join(p, `${P1}.jsonl`), userLine('p1-u1'))
   writeFileSync(join(p, `${P1}.wal.jsonl`), wal('SessionStart') + wal('SessionEnd'))
   const target = join(home, '.claude', 'wal-viewer', `${P1}.jsonl`)
-  const owner = await startServer([], { HOME: home })
+  const owner = await startServer([], { HOME: home, ...COLD })
   const owned = new Promise((r) => owner.server.once('exit', r))
   let reader: Awaited<ReturnType<typeof startServer>> | null = null
   let owner2: Awaited<ReturnType<typeof startServer>> | null = null
@@ -349,7 +354,7 @@ test('purge keeps the target in a dir another server holds, and the owner remove
     await owned
     // A live pid that is not a server's: this test process stands in for another server.
     writeFileSync(join(home, '.claude', 'wal-viewer', 'observer.lock'), String(process.pid))
-    reader = await startServer([], { HOME: home })
+    reader = await startServer([], { HOME: home, ...COLD })
     assert.equal((await status(reader.base)).owner, false)
 
     assert.deepEqual(JSON.parse((await post(reader.base, '/trash', { ids: [P1] })).text), { results: [{ id: P1, status: 'ok' }] })
@@ -363,7 +368,7 @@ test('purge keeps the target in a dir another server holds, and the owner remove
     // The stand-in releases the lock and a new owner starts: it removes the target of the purged session.
     reader.server.kill()
     rmSync(join(home, '.claude', 'wal-viewer', 'observer.lock'))
-    owner2 = await startServer([], { HOME: home })
+    owner2 = await startServer([], { HOME: home, ...COLD })
     assert.equal((await status(owner2.base)).owner, true)
     await until('the owner to remove the target', async () => (existsSync(target) ? null : true))
   } finally {
@@ -382,7 +387,7 @@ test('a trashed session keeps its target while the owner removes orphans', async
   writeFileSync(join(p, `${R1}.jsonl`), userLine('r1-u1'))
   writeFileSync(join(p, `${R1}.wal.jsonl`), wal('SessionStart') + wal('SessionEnd'))
   const target = join(home, '.claude', 'wal-viewer', `${R1}.jsonl`)
-  const owner = await startServer([], { HOME: home })
+  const owner = await startServer([], { HOME: home, ...COLD })
   try {
     await until('the target built', async () => ((await status(owner.base)).built === 1 ? true : null))
     assert.deepEqual(JSON.parse((await post(owner.base, '/trash', { ids: [R1] })).text), { results: [{ id: R1, status: 'ok' }] })
@@ -405,7 +410,7 @@ test('an unreadable projects dir does not make the owner remove a live target', 
   writeFileSync(join(p, `${U1}.jsonl`), userLine('u1-u1'))
   writeFileSync(join(p, `${U1}.wal.jsonl`), wal('SessionStart'))
   const target = join(home, '.claude', 'wal-viewer', `${U1}.jsonl`)
-  const owner = await startServer([], { HOME: home })
+  const owner = await startServer([], { HOME: home, ...COLD })
   try {
     await until('the target built', async () => ((await status(owner.base)).built === 1 ? true : null))
     chmodSync(projects, 0o000)
@@ -428,7 +433,7 @@ test('an unreadable slug dir does not make the owner remove a live target', {
   writeFileSync(join(p, `${G1}.jsonl`), userLine('g1-u1'))
   writeFileSync(join(p, `${G1}.wal.jsonl`), wal('SessionStart'))
   const target = join(home, '.claude', 'wal-viewer', `${G1}.jsonl`)
-  const owner = await startServer([], { HOME: home })
+  const owner = await startServer([], { HOME: home, ...COLD })
   try {
     await until('the target built', async () => ((await status(owner.base)).built === 1 ? true : null))
     chmodSync(p, 0o000)
@@ -451,7 +456,7 @@ test('an unreadable dir in the trash tree does not make the owner remove a trash
   writeFileSync(join(p, `${T1}.jsonl`), userLine('x1-u1'))
   writeFileSync(join(p, `${T1}.wal.jsonl`), wal('SessionStart') + wal('SessionEnd'))
   const target = join(home, '.claude', 'wal-viewer', `${T1}.jsonl`)
-  const owner = await startServer([], { HOME: home })
+  const owner = await startServer([], { HOME: home, ...COLD })
   let unreadable: string | null = null
   try {
     await until('the target built', async () => ((await status(owner.base)).built === 1 ? true : null))
@@ -478,7 +483,7 @@ test('a sync whose append fails does not count the session as built', { skip: pr
   writeFileSync(join(p, `${F1}.jsonl`), userLine('f1-u1'))
   writeFileSync(join(p, `${F1}.wal.jsonl`), wal('SessionStart'))
   const target = join(home, '.claude', 'wal-viewer', `${F1}.jsonl`)
-  const failing = await startServer([], { HOME: home })
+  const failing = await startServer([], { HOME: home, ...COLD })
   try {
     await until('the session built', async () => ((await status(failing.base)).built === 1 ? true : null))
     chmodSync(target, 0o444)
@@ -494,6 +499,137 @@ test('a sync whose append fails does not count the session as built', { skip: pr
     await until('the append to succeed', async () => ((await status(failing.base)).built === 1 ? true : null))
   } finally {
     failing.server.kill()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// Idle sessions: each WAL ends with SessionEnd, so a session is neither live nor busy whatever its mtime. Once built,
+// it is out of the hot set, and only a cold pass or a pick syncs it.
+const idleHome = (name: string, ids: string[]): { home: string; p: string; target: (id: string) => string } => {
+  const home = mkdtempSync(join(tmpdir(), `walobs${name}.`))
+  const p = join(home, '.claude', 'projects', `-tmp-${name}`)
+  mkdirSync(p, { recursive: true })
+  for (const id of ids) {
+    writeFileSync(join(p, `${id}.jsonl`), userLine(`${id.slice(-2)}-u1`))
+    writeFileSync(join(p, `${id}.wal.jsonl`), wal('SessionStart') + wal('SessionEnd'))
+  }
+  return { home, p, target: (id) => join(home, '.claude', 'wal-viewer', `${id}.jsonl`) }
+}
+const SHORT = { WAL_COLD_MS: '3000' }
+
+test('a new session is built by the next cold pass', async () => {
+  const [A, B] = [sid(91), sid(92)]
+  const { home, p, target } = idleHome('new', [A])
+  const owner = await startServer([], { HOME: home, ...SHORT })
+  try {
+    await until('the first session built', async () => ((await status(owner.base)).built === 1 ? true : null))
+    writeFileSync(join(p, `${B}.jsonl`), userLine('b-u1'))
+    writeFileSync(join(p, `${B}.wal.jsonl`), wal('SessionStart') + wal('SessionEnd'))
+    // Disk reads only: a request lists the sessions, which would put the new one in the hot set before the cold pass.
+    await until('the new session built', async () => (existsSync(target(B)) && evCount(B, target(B)) === 2 ? true : null))
+  } finally {
+    owner.server.kill()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a new subagent file of an idle session is synced by the next cold pass', async () => {
+  const A = sid(93)
+  const { home, p, target } = idleHome('sub', [A])
+  const owner = await startServer([], { HOME: home, ...SHORT })
+  try {
+    await until('the session built', async () => ((await status(owner.base)).built === 1 ? true : null))
+    const sub = join(p, A, 'subagents')
+    mkdirSync(sub, { recursive: true })
+    writeFileSync(join(sub, 'agent-x1.jsonl'), userLine('x1-u1'))
+    writeFileSync(join(sub, 'agent-x1.meta.json'), JSON.stringify({ agentType: 'general-purpose', toolUseId: 'toolu_x1' }))
+    const agent = (): boolean =>
+      readFileSync(target(A), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .some((l) => {
+          const r = JSON.parse(l) as { k: string; id?: string }
+          return r.k === 'agent' && r.id === 'x1'
+        })
+    await until('the subagent in the target', async () => (agent() ? true : null))
+  } finally {
+    owner.server.kill()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a WAL inode change of an idle session takes effect by the next cold pass', async () => {
+  const A = sid(94)
+  const { home, p } = idleHome('ino', [A])
+  const owner = await startServer([], { HOME: home, ...SHORT })
+  try {
+    await until('the session built', async () => ((await status(owner.base)).built === 1 ? true : null))
+    const next = join(home, 'next.wal.jsonl')
+    writeFileSync(next, wal('SessionStart') + wal('Notification') + wal('SessionEnd'))
+    renameSync(next, join(p, `${A}.wal.jsonl`))
+    const s = await until('the replaced WAL', async () => {
+      const st = await status(owner.base)
+      return st.stale.length ? st : null
+    })
+    assert.deepEqual(s.stale, [{ id: A, reason: 'wal replaced' }])
+  } finally {
+    owner.server.kill()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a trashed session takes effect by the next cold pass: its target stays, and a removed session loses its own', async () => {
+  const [K, D] = [sid(95), sid(96)]
+  const { home, p, target } = idleHome('swept', [K, D])
+  const owner = await startServer([], { HOME: home, ...SHORT })
+  try {
+    await until('the sessions built', async () => ((await status(owner.base)).built === 2 ? true : null))
+    assert.deepEqual(JSON.parse((await post(owner.base, '/trash', { ids: [K] })).text), { results: [{ id: K, status: 'ok' }] })
+    rmSync(join(p, `${D}.jsonl`))
+    rmSync(join(p, `${D}.wal.jsonl`))
+    // The sweep that removes D's target has judged K's too.
+    await until('the removed session swept', async () => (existsSync(target(D)) ? null : true))
+    assert.ok(existsSync(target(K)), 'the target of a trashed session stays')
+  } finally {
+    owner.server.kill()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a picked session sees a shrunk or replaced WAL or transcript within 2 s, from its 250 ms stream tick alone', async () => {
+  const [A, B, C] = [sid(97), sid(98), sid(99)]
+  const { home, p } = idleHome('picked', [A, B, C])
+  // No cold pass after the first: only the stream tick can see the changes.
+  const owner = await startServer([], { HOME: home, WAL_COLD_MS: '600000' })
+  const ac = new AbortController()
+  try {
+    await until('the sessions built', async () => ((await status(owner.base)).built === 3 ? true : null))
+    const r = await fetch(`${owner.base}/session-stream?ids=${A},${B},${C}`, { signal: ac.signal })
+    assert.equal(r.status, 200)
+    writeFileSync(join(p, `${A}.wal.jsonl`), wal('SessionEnd'))
+    const next = join(home, 'next.wal.jsonl')
+    writeFileSync(next, wal('SessionStart') + wal('Notification') + wal('SessionEnd'))
+    renameSync(next, join(p, `${B}.wal.jsonl`))
+    truncateSync(join(p, `${C}.jsonl`), 10)
+    const s = await until(
+      'the three stale sessions',
+      async () => {
+        const st = await status(owner.base)
+        return st.stale.length === 3 ? st : null
+      },
+      2000,
+    )
+    assert.deepEqual(
+      [...s.stale].sort((x, y) => x.id.localeCompare(y.id)),
+      [
+        { id: A, reason: 'wal shrank' },
+        { id: B, reason: 'wal replaced' },
+        { id: C, reason: 'transcript shrank' },
+      ],
+    )
+  } finally {
+    ac.abort()
+    owner.server.kill()
     rmSync(home, { recursive: true, force: true })
   }
 })
