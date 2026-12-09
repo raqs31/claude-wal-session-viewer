@@ -42,7 +42,7 @@ export const createStore = (targets: Targets, busy: (id: string) => boolean) => 
         open.delete(id)
         return null
       }
-      s = { id, gen: ++gen, version: 0, file, reader: createTargetReader(file), data: createSessionData() }
+      s = { id, gen: ++gen, version: 0, file, reader: createTargetReader(file, STAT_KINDS), data: createSessionData() }
     }
     const { items, reset } = s.reader.read()
     if (reset) {

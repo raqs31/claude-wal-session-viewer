@@ -148,6 +148,87 @@ test('read: a new inode of the same size reports reset', () => {
   assert.equal(after.items.length, 2)
 })
 
+const call = (tuid: string): TargetRecord => ({
+  k: 'call',
+  tuid,
+  t: 1,
+  end: 2,
+  dur: null,
+  tool: 'Bash',
+  mcp: false,
+  err: false,
+  agent: null,
+  agentType: null,
+  input: { command: 'é' },
+  response: 'out',
+})
+const KINDS = new Set(['head', 'call'])
+
+test('kinds: only the listed kinds come back, with the offsets of an unfiltered read', () => {
+  const file = fresh()
+  appendRecords(file, [head, ev(1, { raw: 'é' }), call('t1'), ev(2), call('t2')])
+  const all = createTargetReader(file).read()
+  const got = createTargetReader(file, KINDS).read()
+  assert.deepEqual(
+    got.items.map((i) => i.rec.k),
+    ['head', 'call', 'call'],
+  )
+  assert.deepEqual(
+    got.items,
+    all.items.filter((i) => KINDS.has(i.rec.k)),
+  )
+})
+
+test('kinds: a line without a readable prefix is parsed as without the set', () => {
+  const file = fresh()
+  mkdirSync(dirname(file))
+  const escaped = '{"k":"c\\u0061ll","tuid":"t0"}'
+  writeFileSync(file, `not json\n{"no":"k"}\n${escaped}\n{"t":1,"k":"call"}\n${JSON.stringify(head)}\n`)
+  const items = createTargetReader(file, KINDS).read().items
+  assert.deepEqual(
+    items.map((i) => i.rec),
+    createTargetReader(file)
+      .read()
+      .items.map((i) => i.rec),
+  )
+  assert.equal(items.length, 3)
+})
+
+test('kinds: a torn tail waits for its newline, and a skipped line still moves the offset', () => {
+  const file = fresh()
+  appendRecords(file, [head, ev(1)])
+  const reader = createTargetReader(file, KINDS)
+  assert.equal(reader.read().items.length, 1)
+  const next = `${JSON.stringify(call('t1'))}\n`
+  appendFileSync(file, next.slice(0, 10))
+  assert.deepEqual(reader.read(), { items: [], reset: false })
+  appendFileSync(file, next.slice(10))
+  const done = reader.read()
+  assert.equal(done.items.length, 1)
+  assert.equal(done.items[0]?.off, readFileSync(file).length - Buffer.byteLength(next))
+  assert.equal(done.items[0]?.len, Buffer.byteLength(next) - 1)
+})
+
+test('kinds: a shrink and a new inode report reset and read from byte 0', () => {
+  const file = fresh()
+  appendRecords(file, [head, ev(1), call('t1')])
+  const reader = createTargetReader(file, KINDS)
+  assert.equal(reader.read().items.length, 2)
+  truncateSync(file, 0)
+  appendRecords(file, [head])
+  const shrunk = reader.read()
+  assert.equal(shrunk.reset, true)
+  assert.equal(shrunk.items.length, 1)
+  assert.equal(shrunk.items[0]?.off, 0)
+
+  const other = `${file}.new`
+  appendRecords(other, [head])
+  renameSync(other, file)
+  const swapped = reader.read()
+  assert.equal(swapped.reset, true)
+  assert.equal(swapped.items.length, 1)
+})
+
 test('lock: held by a live pid, replaced when the pid is dead, gone once released', () => {
   const dir = join(root, 'lock')
   const lock = join(dir, 'observer.lock')
