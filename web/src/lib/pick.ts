@@ -44,3 +44,14 @@ export const revive = (gone: ReadonlyMap<string, number>, sessions: readonly Ses
 export const samePick = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
 export const toggle = (pick: readonly string[], id: string): string[] => (pick.includes(id) ? pick.filter((x) => x !== id) : [...pick, id])
+
+// Ids `sessions` does not hold are skipped: this tab has not listed them, so no filter hid them.
+export const filteredOut = (pick: readonly string[], sessions: readonly SessionMeta[], listed: readonly SessionMeta[]): string[] => {
+  const known = new Set(sessions.map((s) => s.id))
+  const shown = new Set(listed.map((s) => s.id))
+  return pick.filter((id) => known.has(id) && !shown.has(id))
+}
+
+// Starts from `wanted` so stored ids this tab does not list survive; null (nothing stored) starts from `shown`.
+export const unpicked = (wanted: readonly string[] | null, shown: readonly string[], ids: readonly string[]): string[] =>
+  (wanted ?? shown).filter((id) => !ids.includes(id))
