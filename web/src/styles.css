@@ -995,7 +995,7 @@ table.trash-t td.name {
   font-size: 12px;
   color: var(--text-secondary);
 }
-/* max-height ~5 lines: .sb-top is capped and does not scroll, so the panel must. */
+/* max-height ~5 lines: a long pick must not push the filters out of the capped .sb-top. */
 .sb-p {
   list-style: none;
   margin: 0;
