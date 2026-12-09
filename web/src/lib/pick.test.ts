@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { SessionMeta } from '../../../shared/api.ts'
-import { effective, newest, prune, revive, storedPick, toggle } from './pick.ts'
+import { effective, filteredOut, newest, prune, revive, storedPick, toggle, unpicked } from './pick.ts'
 
 const row = (id: string, last: number): SessionMeta => ({
   id,
@@ -141,4 +141,21 @@ test('revive leaves ids that are not gone alone', () => {
 test('regression: a revived id shows alone, not all sessions', () => {
   const both = [row(A, 10), row(B, 20)]
   assert.deepEqual(effective([A], both, [], null), [A])
+})
+
+const C = '00000000-0000-0000-0000-00000000000c'
+const Y = '00000000-0000-0000-0000-00000000000d'
+const Z = '00000000-0000-0000-0000-00000000000e'
+
+test('S1 filteredOut: returns picked sessions the filters hide, not ids this tab does not list', () => {
+  const sessions = [row(A, 1), row(B, 2), row(C, 3)]
+  assert.deepEqual(filteredOut([A, B, Z], sessions, [row(A, 1)]), [B])
+})
+
+test('S2 unpicked: a stored id that this tab does not list survives the unpick', () => {
+  assert.deepEqual(unpicked([A, Y], [A], [A]), [Y])
+})
+
+test('S3 unpicked: a hidden newest-session fallback becomes all listed', () => {
+  assert.deepEqual(unpicked(null, [A], [A]), [])
 })
