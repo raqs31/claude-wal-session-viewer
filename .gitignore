@@ -22,3 +22,4 @@
 .ai/archive/**/tickets-*/
 .ai/changes/**/tickets/
 .ai/changes/**/tickets-*/
+.ai/changes/**/board.md
