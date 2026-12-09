@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { SessionList, SessionMeta } from '../shared/api.ts'
-import { cleanPrompt, createDiscovery, PROMPT_MAX } from './discovery.ts'
+import { cleanPrompt, createDiscovery, hotIds, PROMPT_MAX } from './discovery.ts'
 import { startServer } from './test-server.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -502,4 +502,49 @@ test('drop: an id cached as a miss is found once dropped', () => {
   assert.equal(d.find(LATE), null, 'the miss is cached')
   d.drop(LATE)
   assert.equal(d.find(LATE)?.id, LATE)
+})
+
+test('latest: null before the first list(), the last list() result after it', () => {
+  const d = createDiscovery([])
+  assert.equal(d.latest(), null)
+  const l = d.list()
+  assert.equal(d.latest(), l)
+})
+
+const meta = (id: string, live: boolean, busy: boolean) => ({ id, live, busy }) as SessionMeta
+const listOf = (...sessions: SessionMeta[]): SessionList => ({ sources: [], sessions, legacy: 0 })
+
+test('hotIds: a live built session is hot', () => {
+  assert.deepEqual(
+    hotIds(listOf(meta('a', true, false)), () => true),
+    ['a'],
+  )
+})
+
+test('hotIds: a busy built session is hot', () => {
+  assert.deepEqual(
+    hotIds(listOf(meta('a', false, true)), () => true),
+    ['a'],
+  )
+})
+
+test('hotIds: a session that is neither live nor busy but not built is hot', () => {
+  assert.deepEqual(
+    hotIds(listOf(meta('a', false, false)), () => false),
+    ['a'],
+  )
+})
+
+test('hotIds: a session that is neither live, busy nor unbuilt is left out', () => {
+  assert.deepEqual(
+    hotIds(listOf(meta('a', false, false), meta('b', true, true)), (id) => id === 'a'),
+    ['b'],
+  )
+})
+
+test('hotIds: no list yet gives no ids', () => {
+  assert.deepEqual(
+    hotIds(null, () => false),
+    [],
+  )
 })

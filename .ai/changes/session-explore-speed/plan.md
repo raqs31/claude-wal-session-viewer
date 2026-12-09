@@ -383,9 +383,9 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [x] 1.1 Type check passes: `npm run check`
-- [x] 1.2 Lint passes: `npm run lint`
-- [x] 1.3 Benches run and print the new lines: `npm run bench`
+- [x] 1.1 Type check passes: `npm run check` — 730509d · verified
+- [x] 1.2 Lint passes: `npm run lint` — 730509d · verified
+- [x] 1.3 Benches run and print the new lines: `npm run bench` — 730509d · verified
 
 #### Manual
 
@@ -395,10 +395,10 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [ ] 2.1 Tests pass: `npm test`
-- [ ] 2.2 Type check passes: `npm run check`
-- [ ] 2.3 Lint passes: `npm run lint`
-- [ ] 2.4 Bench: idle loop max < 50 ms and existing budgets pass
+- [x] 2.1 Tests pass: `npm test`
+- [x] 2.2 Type check passes: `npm run check`
+- [x] 2.3 Lint passes: `npm run lint`
+- [x] 2.4 Bench: idle loop max < 50 ms and existing budgets pass
 
 #### Manual
 
