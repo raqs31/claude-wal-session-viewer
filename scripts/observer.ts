@@ -127,6 +127,11 @@ interface Session {
   open: Map<string, { t: number; input: unknown }>
   // Tool calls that already have a call row: a second Post gives none.
   called: Set<string>
+  // Call rows an interrupted pass wrote after the last `ck`, by tuid; not written again. Not capped as `called`
+  // is: past the cap, `called` lacks the oldest of them, and each one written again would evict the next. The
+  // replay of its source line takes a tuid out, so a later duplicate follows the cap rule. Not cleared at the
+  // next `ck` write: a pass cut inside the replay can write one before it reaches the rest.
+  callRedo: Set<string>
   // Main first, then the subagents in the order they were read.
   tr: Map<string, Transcript>
   // The last `ck.tr`, where each transcript's replay ends.
@@ -277,6 +282,7 @@ export const createObserver = ({ discovery, write }: { discovery: Pick<Discovery
     total: 0,
     open: new Map(),
     called: new Set(),
+    callRedo: new Set(),
     tr: new Map(),
     ckTr: {},
     trRedo: new Set(),
@@ -330,6 +336,7 @@ export const createObserver = ({ discovery, write }: { discovery: Pick<Discovery
       } else if (rec.k === 'call') {
         s.called.add(rec.tuid)
         capped(s.called)
+        s.callRedo.add(rec.tuid)
         wait(s, rec.tuid, rec.agent)
       } else if (rec.k === 'tok') {
         if ('tuid' in rec) s.waiting.delete(rec.tuid)
@@ -349,6 +356,7 @@ export const createObserver = ({ discovery, write }: { discovery: Pick<Discovery
         s.redo.clear()
         s.ckTr = rec.tr
         s.trRedo.clear()
+        s.callRedo.clear()
       } else if (rec.k === 'stale') s.stale = rec.reason
     }
   }
@@ -445,7 +453,7 @@ export const createObserver = ({ discovery, write }: { discovery: Pick<Discovery
       // Before the checkpoint `called` is left alone: absorb loaded the target's newest tuids, and a replayed
       // old one would evict them, so a call row after the checkpoint would be written again.
       if (woff < s.replayTo) return
-      if (s.called.has(tuid)) return
+      if (s.callRedo.delete(tuid) || s.called.has(tuid)) return
       s.called.add(tuid)
       capped(s.called)
       out.push({
@@ -493,7 +501,7 @@ export const createObserver = ({ discovery, write }: { discovery: Pick<Discovery
     if (tuid === null || use === undefined) return
     tr.open.delete(tuid)
     // As for the WAL: a replayed line leaves `called` alone.
-    if (!keep || s.called.has(tuid)) return
+    if (!keep || s.callRedo.delete(tuid) || s.called.has(tuid)) return
     s.called.add(tuid)
     capped(s.called)
     out.push({

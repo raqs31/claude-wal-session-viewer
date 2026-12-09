@@ -453,6 +453,17 @@ for (const id of ids) {
     assert.deepEqual(usage([d], []), golden.usage)
   })
 
+  test(`${id}: the store view equals the frozen view for every scope`, () => {
+    assert.equal(observer.sync(id, 1000).stale, null)
+    const golden = GOLDEN.sessions[id]
+    const s = store.get(id)
+    assert.ok(golden && s)
+    for (const [scope, want] of Object.entries(golden.views)) {
+      const { gen, version, pipe, ...got } = store.view(s, scope as Scope) ?? {}
+      assert.deepEqual(got, want, scope)
+    }
+  })
+
   test(`${id}: the store view equals the view built from the target`, () => {
     const d = fromTarget(id)
     const s = store.get(id)
@@ -469,6 +480,13 @@ test('usage over the whole pick matches the frozen store usage', () => {
     ),
     GOLDEN.usageAll,
   )
+})
+
+test('the store usage over the whole pick matches the frozen store usage', () => {
+  const sessions = store.acquire(ids)?.sessions
+  assert.ok(sessions)
+  const { pipe, ...got } = store.usage(sessions, ['x'])
+  assert.deepEqual(got, GOLDEN.usageAll)
 })
 
 test('a cost record followed by one with usd null gives a null cost', () => {

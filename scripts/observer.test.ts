@@ -526,6 +526,40 @@ test('resume: past the called cap, a torn checkpoint writes no call row twice', 
   assert.equal(new Set(tuids).size, 10_008)
 })
 
+test('resume: a cut-short pass, then a torn checkpoint over more calls than the cap, writes no call row twice', () => {
+  const { id, wal, target } = session()
+  const post = (i: number): string => rec(1, 'PostToolUse', { tool_name: 'Bash', tool_use_id: `u${i}` })
+  put(
+    wal,
+    Array.from({ length: 10_005 }, (_, i) => post(i)),
+  )
+  // No deadline: one pass writes every call row under one `ck`, whatever the host load.
+  sync(id, Number.POSITIVE_INFINITY)
+  put(wal, [post(20_000), post(20_001), post(20_002)])
+  // A 0 ms pass reads one chunk of the target and stops while it absorbs: it writes nothing.
+  const before = readFileSync(target)
+  assert.equal(sync(id, 0).done, 0)
+  assert.deepEqual(readFileSync(target), before)
+  // A crash inside the first pass's `ck`: all 10,005 call rows are past the last whole `ck`.
+  truncateSync(target, statSync(target).size - 5)
+  put(wal, [rec(2, 'Stop')])
+  const obs = createObserver({ discovery, write: true })
+  let r = obs.sync(id, 0)
+  for (let i = 0; i < 1000 && r.done < r.total; i++) r = obs.sync(id, 0)
+  assert.equal(r.done, r.total)
+
+  const tuids = calls(target).map((c) => c.tuid)
+  assert.equal(tuids.length, 10_008)
+  assert.equal(new Set(tuids).size, 10_008)
+
+  // Once replayed, a call row past the torn `ck` follows the cap rule: u0 is more than the cap of calls back.
+  put(wal, [post(0)])
+  r = obs.sync(id, 0)
+  for (let i = 0; i < 1000 && r.done < r.total; i++) r = obs.sync(id, 0)
+  assert.equal(r.done, r.total)
+  assert.equal(calls(target).filter((c) => c.tuid === 'u0').length, 2)
+})
+
 // A session without a WAL: the fixture with a subagent that has its `.meta.json`.
 const FIX = 'd01c2dfc-0a01-4e1f-825a-5b0462780f18'
 const FIX_AGENT = 'a6c7ff04911c76bce'

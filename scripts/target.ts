@@ -144,8 +144,25 @@ const parse = (line: Buffer): TargetRecord | null => {
   }
 }
 
-/** Lines are split on the newline byte, never on decoded-string indices, so multibyte UTF-8 keeps offsets right. */
-export const createTargetReader = (file: string): TargetReader => {
+const K_PREFIX = Buffer.from('{"k":"')
+// The longest kind name is far shorter; a longer or escaped one is not a prefix this reads.
+const K_SCAN = 24
+
+/** The kind of a line that starts `{"k":"<kind>"`, read without decoding the line; null for any other shape. */
+const kindOf = (line: Buffer): string | null => {
+  if (line.length <= K_PREFIX.length || line.compare(K_PREFIX, 0, K_PREFIX.length, 0, K_PREFIX.length) !== 0) return null
+  const end = line.indexOf(0x22, K_PREFIX.length)
+  if (end === -1 || end - K_PREFIX.length > K_SCAN) return null
+  const kind = line.toString('latin1', K_PREFIX.length, end)
+  return kind.includes('\\') ? null : kind
+}
+
+/**
+ * Lines are split on the newline byte, never on decoded-string indices, so multibyte UTF-8 keeps offsets right.
+ * With `kinds`, a line whose `{"k":"…"` prefix names another kind is skipped without `JSON.parse`; any other shape is
+ * parsed as without it.
+ */
+export const createTargetReader = (file: string, kinds?: ReadonlySet<string>): TargetReader => {
   const pos = { ino: 0, offset: 0, carry: Buffer.alloc(0) }
 
   const read = (): TargetRead => {
@@ -171,7 +188,9 @@ export const createTargetReader = (file: string): TargetReader => {
         pos.offset += n
         let start = 0
         for (let nl = view.indexOf(0x0a); nl !== -1; nl = view.indexOf(0x0a, start)) {
-          const rec = parse(view.subarray(start, nl))
+          const line = view.subarray(start, nl)
+          const kind = kinds === undefined ? null : kindOf(line)
+          const rec = kinds !== undefined && kind !== null && !kinds.has(kind) ? null : parse(line)
           if (rec !== null) items.push({ rec, off: base + start, len: nl - start })
           start = nl + 1
         }

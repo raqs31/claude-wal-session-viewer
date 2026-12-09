@@ -11,7 +11,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ObserverStatus, SessionList, SessionView } from '../shared/api.ts'
 import { createObserver, targetFile } from './observer.ts'
+import { absorb, createSessionData } from './session-view.ts'
 import { createStore } from './sessions.ts'
+import { createTargetReader } from './target.ts'
 import { startServer } from './test-server.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'walsessbench.'))
@@ -24,12 +26,24 @@ const CHUNK = 8 * 1024 * 1024
 const MAIN_BYTES = 16 * 1024 * 1024
 const AGENTS = 8
 const FILES = 300
+// The sessions the /usage lines pick carry many tool calls through their WAL, as real ones do: those lines are the
+// target's `ev` and `call` records, which the stats store skips.
+const HEAVY = 16
+const TOOL_PAIRS = 600
+// The CPU of the store's cold read of the 8 /usage targets against a read that parses every line: measured on this
+// data at 45-49 ms against 113-124 ms, so a ratio holds on a loaded host where a wall budget does not.
+const USAGE_CPU_RATIO = 0.6
+// The 16 MB session has tool calls in proportion, so its cold /session skips as many lines as a real 35 MB one does.
+const MAIN_TOOL_PAIRS = 6000
+const APPEND_MAX_MS = 20_000
 const BUILD_MAX_MS = 60_000
 const T0 = Date.parse('2026-09-01T00:00:00Z')
 let fail = 0
 
 const sid = (n: number): string => `${n.toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`
 const MAIN = sid(0)
+// Odd files go to the workspace, even ones to --source; every 30th is in a worktree folder.
+const folderOf = (i: number): string => join(i % 2 ? srcRoot : wsRoot, i % 30 === 0 ? `${SLUG}--ai-worktrees-demo` : SLUG)
 const filler = 'lorem ipsum dolor sit amet zażółć gęślą jaźń — '
 const text = (n: number): string => filler.repeat(Math.ceil(n / filler.length)).slice(0, n)
 
@@ -141,21 +155,34 @@ try {
   }
   const walLine = (session: string, event = 'SessionStart'): string =>
     `${JSON.stringify({ ts: new Date(T0).toISOString(), workspace: PROJECT, event, session_id: session })}\n`
+  const toolLines = (session: string, pairs = TOOL_PAIRS): string => {
+    const out: string[] = []
+    for (let i = 0; i < pairs; i++) {
+      const line = (event: string, payload: Record<string, unknown>): string =>
+        `${JSON.stringify({ ts: new Date(T0 + 1000 + i).toISOString(), workspace: PROJECT, event, session_id: session, tool_name: 'Bash', tool_use_id: `toolu_wal_${i}`, payload })}\n`
+      out.push(
+        line('PreToolUse', { tool_input: { command: `echo ${i}` } }),
+        line('PostToolUse', { tool_input: { command: `echo ${i}` }, tool_response: text(500) }),
+      )
+    }
+    return out.join('')
+  }
   // Only the picked sessions (the 16 MB one, the /usage ones, the probe) stay live; a SessionEnd makes every other
   // session idle whatever its mtime, so the hot set holds what a real user's does, not all 300.
   const picked = (i: number): boolean => i <= 16 || i === FILES - 1
-  writeFileSync(join(mainDir, `${MAIN}.wal.jsonl`), walLine(MAIN))
+  writeFileSync(join(mainDir, `${MAIN}.wal.jsonl`), walLine(MAIN) + toolLines(MAIN, MAIN_TOOL_PAIRS))
   const listed = [join(mainDir, `${MAIN}.jsonl`)]
-  // Odd files go to the workspace, even ones to --source. Sizes cycle 10 KB – 600 KB, so some tails
-  // are the list's full 256 KB window.
+  // Sizes cycle 10 KB – 600 KB, so some tails are the list's full 256 KB window.
   for (let i = 1; i < FILES; i++) {
-    const d = i % 30 === 0 ? `${SLUG}--ai-worktrees-demo` : SLUG
-    const folder = join(i % 2 ? srcRoot : wsRoot, d)
+    const folder = folderOf(i)
     mkdirSync(folder, { recursive: true })
     const file = join(folder, `${sid(i)}.jsonl`)
     listed.push(file)
     transcript(file, sid(i), 10 * 1024 + ((i * 37) % 60) * 10 * 1024)
-    writeFileSync(join(folder, `${sid(i)}.wal.jsonl`), walLine(sid(i)) + (picked(i) ? '' : walLine(sid(i), 'SessionEnd')))
+    writeFileSync(
+      join(folder, `${sid(i)}.wal.jsonl`),
+      walLine(sid(i)) + (i <= HEAVY ? toolLines(sid(i)) : '') + (picked(i) ? '' : walLine(sid(i), 'SessionEnd')),
+    )
   }
 
   const check = (label: string, ok: boolean, detail = ''): void => {
@@ -258,6 +285,11 @@ try {
     )
     check('all subagents listed', cold.body.agents.length === AGENTS, String(cold.body.agents.length))
 
+    // The /usage pick above held 8 sessions beside this one, so the store's LRU (8 open) dropped it: the first request
+    // after the cold one reads the whole target again, the cost the kind filter cuts. Only the one after it is cached.
+    const reopened = await timed<SessionView>(`/session?id=${MAIN}`)
+    console.log(`/session reopened ${reopened.ms} ms (new gen: ${reopened.body.gen !== cold.body.gen})`)
+    check('/session reopened ≤ 1.5 s', reopened.ms <= 1500)
     const cached = await timed<SessionView>(`/session?id=${MAIN}`)
     console.log(`/session cached   ${cached.ms} ms`)
     check('/session cached ≤ 100 ms', cached.ms <= 100)
@@ -266,6 +298,40 @@ try {
     fail = 1
   } finally {
     server.kill()
+  }
+
+  try {
+    // The targets the server built, read in-process: CPU time, not wall time, so a busy host does not decide it.
+    const discovery = { locate: (id: string): string => folderOf(Number.parseInt(id.slice(0, 8), 16)) }
+    const ids = Array.from({ length: 8 }, (_, i) => sid(1 + i))
+    const cpuMs = (run: () => void): number => {
+      const c = process.cpuUsage()
+      run()
+      const d = process.cpuUsage(c)
+      return Math.round((d.user + d.system) / 1000)
+    }
+    const store = createStore({ target: (id) => targetFile(discovery, id), observer: createObserver({ discovery, write: false }) }, () => false)
+    const storeMs = cpuMs(() => {
+      const got = store.acquire(ids)
+      if (!got || got.unknown.length || got.sessions.length !== ids.length)
+        throw new Error(`the store did not open all ${ids.length} targets: ${got?.unknown.join(',')}`)
+      store.usage(got.sessions, got.unknown)
+    })
+    const fullMs = cpuMs(() => {
+      for (const id of ids)
+        absorb(
+          createSessionData(),
+          createTargetReader(targetFile(discovery, id) ?? '')
+            .read()
+            .items.map((i) => i.rec),
+        )
+    })
+    if (fullMs === 0) throw new Error('the full parse read no data')
+    console.log(`/usage cold 8 CPU ${storeMs} ms in the store, ${fullMs} ms parsing every line`)
+    check(`/usage cold 8 CPU ≤ ${USAGE_CPU_RATIO} × a full parse`, storeMs <= USAGE_CPU_RATIO * fullMs, `${storeMs} vs ${fullMs} ms`)
+  } catch (err) {
+    console.log(`  FAIL ${(err as Error).message}`)
+    fail = 1
   }
 
   try {
@@ -301,12 +367,18 @@ try {
     }
     appendFileSync(join(wsRoot, SLUG, `${MAIN}.jsonl`), lines.join(''))
     const t = performance.now()
-    observer.sync(MAIN, 150)
-    const after = store.get(MAIN)
-    const v = after && store.view(after, 'all')
-    const tickMs = Math.round(performance.now() - t)
+    let tickMs = 0
+    let ticks = 0
+    let v: SessionView | null = null
+    // One sync gets at most 150 ms, so a loaded host can need several; the first tick is what is printed as the time.
+    while (ticks === 0 || (v && v.stats.totals.requests < requests + lines.length && performance.now() - t < APPEND_MAX_MS)) {
+      observer.sync(MAIN, 150)
+      const after = store.get(MAIN)
+      v = after && store.view(after, 'all')
+      if (++ticks === 1) tickMs = Math.round(performance.now() - t)
+    }
     if (!v) throw new Error(`no session ${MAIN} after the append`)
-    console.log(`tick, 1 MB append ${tickMs} ms (sync + read + view, ${lines.length} new requests)`)
+    console.log(`tick, 1 MB append ${tickMs} ms (sync + read + view, ${lines.length} new requests, ${ticks} ticks)`)
     check('append reaches the view', v.stats.totals.requests === requests + lines.length, `got ${v.stats.totals.requests - requests}`)
   } catch (err) {
     console.log(`  FAIL ${(err as Error).message}`)

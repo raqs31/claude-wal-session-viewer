@@ -395,10 +395,10 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [x] 2.1 Tests pass: `npm test`
-- [x] 2.2 Type check passes: `npm run check`
-- [x] 2.3 Lint passes: `npm run lint`
-- [x] 2.4 Bench: idle loop max < 50 ms and existing budgets pass
+- [x] 2.1 Tests pass: `npm test` — ed1131a · verified
+- [x] 2.2 Type check passes: `npm run check` — ed1131a · verified
+- [x] 2.3 Lint passes: `npm run lint` — ed1131a · verified
+- [x] 2.4 Bench: idle loop max < 50 ms and existing budgets pass — ed1131a · verified
 
 #### Manual
 
@@ -409,10 +409,10 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [ ] 3.1 Tests pass: `npm test`
-- [ ] 3.2 Type check passes: `npm run check`
-- [ ] 3.3 Lint passes: `npm run lint`
-- [ ] 3.4 Bench: cold `/session` and cold `/usage` improve on baseline; RSS budget passes
+- [x] 3.1 Tests pass: `npm test`
+- [x] 3.2 Type check passes: `npm run check`
+- [x] 3.3 Lint passes: `npm run lint`
+- [x] 3.4 Bench: cold `/session` and cold `/usage` improve on baseline; RSS budget passes
 
 #### Manual
 
