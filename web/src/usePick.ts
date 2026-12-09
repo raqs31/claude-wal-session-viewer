@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SessionMeta } from '../../shared/api.ts'
-import { effective, toggle as flip, prune, revive, samePick, storedPick } from './lib/pick.ts'
+import { effective, toggle as flip, prune, revive, samePick, storedPick, unpicked } from './lib/pick.ts'
 import { advance, type Baselines, isBaselines, unseen } from './lib/unseen.ts'
 import { useStoredJson } from './useStoredJson.ts'
 
@@ -75,8 +75,9 @@ export function usePick(sessions: readonly SessionMeta[] | null, listedAt: numbe
   }, [])
   const clear = useCallback(() => save([]), [save])
   const toggle = useCallback((id: string) => save(flip(shownRef.current ?? [], id)), [save])
-  // For picked sessions the sidebar's date filters exclude: removed for good, unlike a pick pruned while unlisted.
-  const unpick = useCallback((ids: readonly string[]) => save((shownRef.current ?? []).filter((id) => !ids.includes(id))), [save])
+  // For picked sessions any sidebar filter hides: removed for good, unlike a pick pruned while unlisted. It starts from
+  // the wanted pick, not the shown one: stored ids this tab does not list must survive (see the note above usePick).
+  const unpick = useCallback((ids: readonly string[]) => save(unpicked(wantedRef.current, shownRef.current ?? [], ids)), [save])
   // After a trash. Nothing stored stays nothing stored: the newest listed session is shown either way.
   const drop = useCallback(
     (ids: readonly string[]) => {
