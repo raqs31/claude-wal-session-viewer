@@ -5,12 +5,13 @@
 // that line is the only check of the partial line carried between chunk reads. Each session also gets a
 // transcript with a reply and a result for every call, so the token join has numbers for every row but the last.
 
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeSync } from 'node:fs'
 import { get as httpGet } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FirstPage, ObserverStatus, Row } from '../shared/api.ts'
 import { startServer } from './test-server.ts'
+import { createWalIndex, matcher, query } from './wal-index.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'walbench.'))
 const proj = join(dir, '.claude', 'projects', '-bench')
@@ -25,6 +26,8 @@ const RARE_SESSION = 2
 const RARE_LINE = 4321
 const BUILD_MAX_MS = 30_000
 const MIN_TOK = 2000
+// The q pass may take at most this share of the CPU of the per-row matcher it replaced.
+const Q_CPU_RATIO = 0.8
 
 const EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop', 'PostToolUseFailure', 'SessionStart']
 const TOOLS = ['Bash', 'Read', 'Edit', 'Grep', 'Write', 'Task']
@@ -217,6 +220,47 @@ try {
 
   const common = await timed(`${idsQ}&q=needle`)
   console.log(`q common 5 sessions ${common.ms} ms`)
+  // Wall time follows host load, so the budget is CPU in this process, on the server's targets: the file-order pass of
+  // a first page against the per-row matcher it replaced, which walks each target newest first. Best of 3 each.
+  const targets = ids.map((id) => createWalIndex(id, join(realpathSync(join(dir, '.claude')), 'wal-viewer', `${id}.jsonl`)))
+  const cpuMs = (run: () => void): number => {
+    let best = Number.POSITIVE_INFINITY
+    for (let i = 0; i < 3; i++) {
+      const u = process.cpuUsage()
+      run()
+      const d = process.cpuUsage(u)
+      best = Math.min(best, (d.user + d.system) / 1000)
+    }
+    return Math.round(best)
+  }
+  const needle = new URLSearchParams('q=needle')
+  let passTotal = 0
+  const passCpu = cpuMs(() => {
+    passTotal = (query(targets, needle, [], {}) as FirstPage).total
+  })
+  let rowTotal = 0
+  const rowCpu = cpuMs(() => {
+    rowTotal = 0
+    const hit = matcher(needle)
+    for (const ix of targets) {
+      const r = ix.reader()
+      try {
+        for (let pos = ix.order.length - 1; pos >= 0; pos--) {
+          const e = ix.entries[ix.order[pos] ?? -1]
+          if (e && hit(e, ix, r.text)) rowTotal++
+        }
+      } finally {
+        r.close()
+      }
+    }
+  })
+  console.log(`q common CPU    pass ${passCpu} ms, per-row matcher ${rowCpu} ms`)
+  check(
+    'q common: the pass and the per-row matcher count the rows the server counts',
+    passTotal === common.body.total && rowTotal === common.body.total,
+    `server ${common.body.total}, pass ${passTotal}, per-row ${rowTotal}`,
+  )
+  check(`q common: pass CPU ≤ ${Q_CPU_RATIO} × per-row matcher`, passCpu <= Q_CPU_RATIO * rowCpu, `${passCpu} vs ${rowCpu} ms`)
 
   const deep = await timed(`${idsQ}&q=needle&limit=200`)
   const page = await timed(`${idsQ}&q=needle&limit=200&before=${deep.body.next}`)

@@ -513,13 +513,15 @@ test('resume: past the called cap, a torn checkpoint writes no call row twice', 
     wal,
     Array.from({ length: 10_005 }, (_, i) => post(i)),
   )
-  sync(id)
+  // No deadline: one pass writes every call row under one `ck`, whatever the host load.
+  sync(id, Number.POSITIVE_INFINITY)
   put(wal, [post(20_000), post(20_001), post(20_002)])
-  sync(id)
+  sync(id, Number.POSITIVE_INFINITY)
   // A crash inside the second pass's `ck`: its call rows are on disk, past the last whole `ck`.
   truncateSync(target, statSync(target).size - 5)
   put(wal, [rec(2, 'Stop')])
-  sync(id)
+  const r = sync(id, Number.POSITIVE_INFINITY)
+  assert.equal(r.done, r.total)
 
   const tuids = calls(target).map((c) => c.tuid)
   assert.equal(tuids.length, 10_008)
