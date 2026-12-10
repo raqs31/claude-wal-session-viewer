@@ -422,10 +422,10 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [x] 4.1 Tests pass: `npm test`
-- [x] 4.2 Type check passes: `npm run check`
-- [x] 4.3 Lint passes: `npm run lint`
-- [x] 4.4 Bench: `q common 5 sessions` ≤ 500 ms; rare `q` and RSS budgets pass
+- [x] 4.1 Tests pass: `npm test` — ade19ca · verified
+- [x] 4.2 Type check passes: `npm run check` — ade19ca · verified
+- [x] 4.3 Lint passes: `npm run lint` — ade19ca · verified
+- [x] 4.4 Bench: `q common 5 sessions` ≤ 500 ms; rare `q` and RSS budgets pass — ade19ca · verified
 
 #### Manual
 
@@ -435,10 +435,147 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [ ] 5.1 Full suite passes: `npm test && npm run check && npm run lint`
+- [x] 5.1 Full suite passes: `npm test && npm run check && npm run lint`
 
 #### Manual
 
 - [ ] 5.2 Before/after table written; peak RSS ≤ research value
 - [ ] 5.3 Yield gate decided: follow-up opened or closed as not needed
 - [ ] 5.4 Operator confirms picks and Events filters feel instant in the browser
+
+## Review
+
+Written by ticket T11 on 2026-12-10. Real data: `~/.claude/projects`, 457 sessions, 454 to 457 targets in `~/.claude/wal-viewer`.
+
+### Method and limits
+
+- A/B on the same real data, one server at a time. Base is `refs/remotes/origin/main` (65a3a02), change is HEAD (ade19ca). Each tree came from `git archive` into `/tmp`, and neither ran from the repo working tree. The trees are removed now.
+- Four runs: base plain, change plain, base with the research profiler preload, change with it. Port 7799, started after the replay, first request after `/observer` showed no building session. Request times are curl `time_total`. CPU is the `utime+stime` delta of the server in `/proc/<pid>/stat` (10 ms ticks). Block is the largest latency of a probe (a `GET /nope` every 20 ms on its own connection) during the request.
+- The host was loaded by other sessions. `/proc/pressure/cpu` some avg10/avg60 was 83-98 % in both plain runs, 69-96 % in the base profiled run and 17-60 % in the change profiled run. Wall times and block times include time the server process did not get a CPU. They only compare inside one run. Server CPU per request compares across runs, so the tables use it as the main number.
+- The data moved between runs. The largest targets belong to live sessions: the targets in `~/.claude/wal-viewer` grew from 523 MB to 703 MB while the four runs went on. B1-B8 are the eight largest targets at the start of each run, and the set differs between runs (55, 48, 40, 32, 31, 30, 29, 29 MB at run 1, against 18-35 MB in the research). So the research values are history only, and base against change is the comparison.
+- Equal bodies cannot be judged on that moving data. The check ran on a frozen copy of 8 large targets and their transcripts (`HOME=/tmp/eqhome`, 8 sessions, removed afterwards), base then change. Nine requests gave identical bodies without `gen`, `version`, `pipe` and `gens`: `/session` of B1, `/usage` of 8, and `/events` of 5 with `q=error` (12725 rows total), `q=warn` (4045), `q=zzqqxx` (0), `sort=tot`, `q=error&sort=tot`, `cat=tool`, `min_tok=2000`. The `head` field was also equal.
+
+### Request table (plain server, warm page cache)
+
+Each cell is `wall s / server CPU ms`. Research is the value of `research.md`, on older and smaller data.
+
+| Action | Research | Base (origin/main) | Change (HEAD) |
+| --- | --- | --- | --- |
+| Startup: observer replays the targets | 2 min 33 s | 179 s | 197 s (profiled runs: 849 s base, 168 s change; load) |
+| `/sessions` cold | 4.99 s | 0.64 / 30 | 0.06 / 20 |
+| `/sessions` warm (3 runs) | 0.27-0.42 s | 2.34 / 60, 1.80 / 60, 1.01 / 20 | 0.01 / 20, 0.11 / 20, 0.04 / 20 |
+| `/session?id=B1` cold | 1.58 s | 12.10 / 440 | 0.30 / 200 |
+| `/session?id=B1` warm | 0.02-0.29 s | 6.00 / 200 | 0.01 / 20 |
+| `/session?id=B2` cold | 1.41 s | 7.32 / 350 | 0.25 / 100 |
+| `/session?id=B2` warm | 0.35 s | 4.52 / 250 | 0.06 / 10 |
+| `/usage` 3 sessions (1 cold) cold | 1.07 s | 7.81 / 580 | 0.22 / 110 |
+| `/usage` 3 sessions warm | 0.30 s | 0.59 / 100 | 0.14 / 50 |
+| `/usage` 8 sessions (5 cold) cold | 3.87 s | 24.79 / 1350 | 1.73 / 350 |
+| `/usage` 8 sessions warm | 0.60 s | 5.47 / 210 | 0.47 / 120 |
+| `/events` B1 first page cold | 1.69 s | 16.65 / 600 | 4.77 / 910 |
+| `/events` B1 first page warm | 0.19 s | 3.37 / 120 | 2.24 / 290 |
+| `/events` B1 `cat=tool` | 0.04 s | 1.28 / 90 | 0.57 / 50 |
+| `/events` B1 `sort=tot` | 0.09 s | 0.89 / 20 | 0.28 / 30 |
+| `/events` B1 `min_tok=2000` | 0.01 s | 0.29 / 60 | 0.36 / 30 |
+| `/events` B1 `q=error` | 1.66 s | 27.78 / 1640 | 5.25 / 490 |
+| `/events` 5 first page cold | 7.26 s | 21.40 / 1700 | 35.75 / 2220 |
+| `/events` 5 first page warm | 0.22 s | 11.74 / 270 | 5.38 / 190 |
+| `/events` 5 `q=error` (3 runs) | 2.85 / 4.03 / 1.28 s | 160.08 / 6580, 37.97 / 6230, 26.41 / 5680 | 10.07 / 1010, 11.28 / 1120, 14.63 / 1040 |
+| `/events` 5 `q=zzqqxx` | 1.52 s | 38.99 / 5740 | 13.40 / 970 |
+| `/events` 5 `sort=tot` | 0.23 s | 0.81 / 70 | 2.31 / 260 |
+| `/events` empty pick cold | 8.29 s | 41.15 / 4760 | 109.60 / 5070 |
+| `/events` empty pick warm | not measured | 3.40 / 950 | 25.92 / 1210 |
+| Cheap `/events` B1, 15 runs | 3-18 ms, spikes 92 / 217 / 240 ms | median 7 ms, max 651 ms; CPU 0-100 ms | median 150 ms, max 660 ms; CPU 0-70 ms |
+
+Reading the table:
+
+- The pick path and the `q` path improved on the same data. Server CPU: `/session` B1 cold 440 to 200 ms, B2 cold 350 to 100 ms, `/usage` 8 cold 1350 to 350 ms, warm `/session` 200 to 20 ms. `q=error` over 5 sessions: 5680-6580 ms to 1010-1120 ms (about 6 times less). `q=zzqqxx`: 5740 to 970 ms. Phase 3 and Phase 4 hold.
+- The Events paths that no phase touched did not regress. My single samples (B1 first page cold 600 to 910 ms, 5-session first page cold 1700 to 2220 ms, `sort=tot` over 5 sessions 70 to 260 ms) were taken at 97 % pressure and on moving data, so they are noise. The T12 review measured server CPU base against change on copied targets and found no regression: B1 index build 765-1162 ms against 910-1119 ms, 5-target index build 2633-3074 ms against 2733-3331 ms, `sort=tot` 35-96 ms against 33-94 ms. B1 was a different session in each run. My profiled run agrees for the 5-session first page: 3550 ms base, 3440 ms change.
+- Wall times of the cheap `/events` rows (change median 150 ms against base 7 ms) come from the host load at that moment: their CPU is 0-70 ms in both trees, so the server work is the same.
+
+### Event-loop delay table (research profiler preload)
+
+`monitorEventLoopDelay`, resolution 10 ms, 500 µs sampling profiler on. A window is 5 s. The mean delay cannot go under the 10 ms resolution.
+
+| Phase | Research | Base (origin/main) | Change (HEAD) |
+| --- | --- | --- | --- |
+| Startup replay, max per 5 s | 0.7-1.1 s, once 9.1 s | 0.3-3.6 s, first window 26.9 s | 0.04-1.0 s, first window 14.8 s |
+| Idle after the replay, 40 s: max per 5 s (p99) | 270-610 ms (160-390) | 373-1129 ms (206-607), mean 51-80 ms | 32-87 ms (14-39), mean 10.2-10.7 ms |
+| Pick / filter burst, max per 5 s | 4.6-27.6 s | 6.7, 13.8, 60.6, 61.7, 121.3, 27.4 s | 1.2, 6.4, 3.0 s |
+
+The idle probe of the plain run gives the same order (largest probe latency per 5 s window over 8 windows): base 813-2001 ms, change 89-379 ms. The idle server CPU share is not comparable: 2.2 % base and 2.1 % change in the plain runs, 2.8 % and 5.9 % in the profiled runs. A starved process cannot use more CPU, and the profiled change run had the lightest host load (17-60 %).
+
+Plan row 2.5 (`idle max per 5 s < 50 ms`): 5 of the 8 idle windows of the profiled change run are under 50 ms; the maximum is 87 ms (with the profiler on and a loaded host). The mean delay of 10.2-10.7 ms is the floor of the timer. The bar is close but not met in every window, so the row stays unticked for the operator.
+
+### Burst (research burst order: pick, `/usage` 8, `/events` 5, `q=error`, `q=warn`, `/sessions`), profiled runs
+
+Each cell is `wall s / server CPU ms`.
+
+| Request | Base | Change |
+| --- | --- | --- |
+| `/session` B1 (cold) | 18.71 / 1130 | 0.33 / 210 |
+| `/usage` 8 (cold) | 67.59 / 3200 | 1.24 / 600 |
+| `/events` 5 first page | 66.28 / 3550 | 6.39 / 3440 |
+| `/events` 5 `q=error` | 121.22 / 11880 | 3.00 / 1340 |
+| `/events` 5 `q=warn` | 28.92 / 10610 | 2.47 / 1260 |
+| `/sessions` | 1.29 / 250 | 0.19 / 90 |
+
+The CPU profiles of the burst were taken with the research preload and are not kept (they were written to `/tmp/walprof-after/`, outside the repo). Their key numbers: busy 306.6 s in the base run against 14.5 s in the change run. The base run is dominated by `read` (133.6 s self), as in the research; the change run has `parse` 2.5 s, GC 2.2 s and the two `q` regexes 1.1 s each.
+
+### Peak RSS after 8 stats picks and 5 Events picks
+
+`VmHWM` in `/proc/<pid>/status`, plain server, read after `/usage` 8 and the five-session `/events` requests, before the empty pick.
+
+| | Research | Base | Change |
+| --- | --- | --- | --- |
+| Peak RSS | 732-784 MB | 837 MB | 703 MB |
+| After the empty pick too | not measured | 837 MB | 934 MB |
+| Profiled burst, end of run | not measured | 1049 MB | 1007 MB |
+
+Plan row 5.2 (peak RSS at most the research value, 780 MB): 703 MB passes. The base tree on today's larger data reaches 837 MB. The empty pick, which the research did not count in its peak, takes the change tree to 934 MB. The profiled runs carry the profiler buffers.
+
+### Bench lines of the phase reviews (plan row 1.4 baseline)
+
+Source: the Results of T3, T6, T8 and T10. Host CPU pressure was 63-97 % for all of them, so wall budgets are noisy.
+
+| Line | T3 baseline | T6 (change, Phase 2) | T8 (Phase 3) | T10 (Phase 4) |
+| --- | --- | --- | --- | --- |
+| bench-sessions: idle loop p99/max | 58/58 ms | 38/38 and 18/18 ms (A 38/38, 17/17) | 41/41 ms | not run |
+| bench-sessions: `/usage` cold 8 | 8 ms | 8 ms, 8 ms | 94 ms (CPU 51 ms in the store against 115 ms parsing every line) | not run |
+| bench-sessions: `/sessions` cold | 492 ms | 230, 231 ms | 1801 ms (load) | not run |
+| bench-sessions: loop under pick p99/max | 96/96 ms | 54/54, 74/74 ms | 308/308 ms (load) | not run |
+| bench-sessions: `/session` cold | 98 ms | 95, 108 ms | 395 ms (HEAD pairs 394 to 149, 523 to 285, 1082 to 197, 666 to 298 ms) | not run |
+| bench-sessions: `/session` cached | 65 ms | 49, 66 ms | 121 ms | not run |
+| bench-sessions: tick, 1 MB append | 49 ms (372 new requests) | 73, 121 ms | 406 ms | not run |
+| bench: idle loop p99/max | 177/177 ms | 62/62 ms (A 121/121) | not run | not run |
+| bench: loop under cold events p99/max | 5232/5232 ms | 3308/3308 ms (A 3431/3431) | not run | not run |
+| bench: first page | 281 ms | 194 ms | not run | not run |
+| bench: `q` (rare) query | 1657 ms | 1162 ms | not run | 700 ms CPU on HEAD, 460-530 ms on the change (wall 1440-4032 ms) |
+| bench: `q` common 5 sessions | 2014 ms | 1458 ms | not run | CPU pass 284 and 343 ms against 643 and 645 ms of the per-row matcher (ratio at most 0.8) |
+| bench: `sort=tot q` next page | 565 ms | 518 ms (A 489 ms) | not run | change 336 ms wall / 120 ms CPU against HEAD 1316 ms / 200 ms |
+| bench: server RSS | 514 MB | 461 MB | not run | 470 and 430 MB (HEAD 430 and 287 MB) |
+
+### Yield gate
+
+The gate: a single pick or filter that still blocks the event loop for more than about 500 ms opens a follow-up change for yielding in long requests.
+
+Measured worst blocks. A request handler is synchronous, so the server CPU of one request is the shortest block it can cause. The wall and probe values are higher because of host starvation. For the change tree:
+
+| Request | Server CPU = block, at least | Largest loop-delay window in the profiled run |
+| --- | --- | --- |
+| `/events` empty pick (every session with a WAL), cold | 5070 ms | not run in the profiled run |
+| `/events` 5 largest, first page, cold (builds 5 indexes) | 2220-3440 ms | 6392 ms |
+| `/events` 5 largest, `q=error` or `q=warn` | 970-1340 ms | 3009 ms |
+| `/events` B1, `q=error` | 490 ms | not run |
+| `/events` B1 first page, cold | 910 ms | not run |
+| `/usage` 8, cold | 350-600 ms | 1240 ms |
+| `/session` B1, cold | 200-210 ms | 309 ms (probe) |
+
+Outcome: the gate trips. At least three requests of the change tree block the loop for far more than 500 ms: the cold Events index build over several large sessions, the empty Events pick and a `q` filter over 5 large sessions. The picks of the Sessions page (`/session` cold, `/usage`) are at or under about 600 ms. A follow-up change for yielding in long requests is opened: **`session-explore-yield`**. Its scope, from this data: the Events index build (`createWalIndex` and `tail` parse of the cold targets), the file-order `q` pass over several sessions, and the empty pick over every session. It is not started here: no new change folder was made.
+
+### Rows left to the operator or the next ticket
+
+- 1.4: the bench lines above are the baseline.
+- 2.5: the evidence is above (max 87 ms, 5 of 8 windows under 50 ms). 2.6: not run (it needs a new Claude session in a live browser).
+- 3.5 and 4.5: the evidence is above. Same bodies on the frozen copy, `/session` and `/usage` faster, `q=error` over 5 sessions about 6 times less CPU.
+- 5.1: checked by the Phase 5 review ticket. 5.2 and 5.3: evidence above. 5.4: the browser check is the operator's.
