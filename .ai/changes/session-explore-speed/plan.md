@@ -409,10 +409,10 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [x] 3.1 Tests pass: `npm test`
-- [x] 3.2 Type check passes: `npm run check`
-- [x] 3.3 Lint passes: `npm run lint`
-- [x] 3.4 Bench: cold `/session` and cold `/usage` improve on baseline; RSS budget passes
+- [x] 3.1 Tests pass: `npm test` — ff5ffd7 · verified
+- [x] 3.2 Type check passes: `npm run check` — ff5ffd7 · verified
+- [x] 3.3 Lint passes: `npm run lint` — ff5ffd7 · verified
+- [x] 3.4 Bench: cold `/session` and cold `/usage` improve on baseline; RSS budget passes — ff5ffd7 · verified
 
 #### Manual
 
@@ -422,10 +422,10 @@ None: no on-disk format changes; targets stay as they are.
 
 #### Automated
 
-- [ ] 4.1 Tests pass: `npm test`
-- [ ] 4.2 Type check passes: `npm run check`
-- [ ] 4.3 Lint passes: `npm run lint`
-- [ ] 4.4 Bench: `q common 5 sessions` ≤ 500 ms; rare `q` and RSS budgets pass
+- [x] 4.1 Tests pass: `npm test`
+- [x] 4.2 Type check passes: `npm run check`
+- [x] 4.3 Lint passes: `npm run lint`
+- [x] 4.4 Bench: `q common 5 sessions` ≤ 500 ms; rare `q` and RSS budgets pass
 
 #### Manual
 

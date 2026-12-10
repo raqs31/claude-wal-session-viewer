@@ -5,8 +5,9 @@
 //
 // The server runs with TZ=UTC so the local day and minute of each fixture record are fixed.
 
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -960,6 +961,150 @@ try {
     infP.set('before', page.next)
   }
   check('sort=dur over infinite durations: the cursor round-trips, ties newest first', same(infSeen, [2, 0, 1]), JSON.stringify(infSeen))
+
+  // q pre-pass, against the old per-row rule over the same indexes. QA's lines run mostly backwards in time; its 1.2 MB
+  // line is longer than the read window. A needle only in the tool name sits before the searched part of its line.
+  const qev = (t: number, extra: Record<string, unknown>) => ({
+    k: 'ev',
+    t,
+    event: 'PreToolUse',
+    cat: 'tool',
+    tool: 'Bash',
+    dur: null,
+    tuid: null,
+    agent: null,
+    agentType: null,
+    mcp: null,
+    err: false,
+    woff: null,
+    ...extra,
+  })
+  const qaFile = join(dir, 'qa-target.jsonl')
+  const qaRecs = [
+    qev(10, { dur: 7, rec: { text: 'a NeEdLe here' } }),
+    { ...handCall, tuid: 'q1', t: 9, dur: 3, input: { c: 'needle in input' } },
+    { k: 'tok', tuid: 'q1', out: 50, res: 5, inp: 2 },
+    qev(8, { tool: 'NeedleTool', rec: { text: 'nothing' } }),
+    qev(7, { rec: { text: `${'x'.repeat(1_200_000)} needle` } }),
+    { ...handCall, tuid: 'q2', t: 6, dur: 9, input: undefined, response: 'NEEDLE in response' },
+    { k: 'tok', tuid: 'q2', out: 10, res: 1, inp: 7 },
+    qev(5, { rec: { text: 'qq\u212aqq zz\u0130zz' } }),
+    qev(4, { raw: 'RAW needle line' }),
+    qev(3, { dur: 1, rec: { text: 'Zażółć needle' } }),
+    qev(11, { rec: { text: 'Kelvin needle' } }),
+  ]
+  writeFileSync(qaFile, qaRecs.map((r) => `${JSON.stringify(r)}\n`).join(''))
+  const qbFile = join(dir, 'qb-target.jsonl')
+  const qbRecs = [qev(2, { dur: 4, rec: { text: 'needle zażółć' } }), qev(6, { rec: { text: 'hay' } }), qev(12, { dur: 2, rec: { text: 'NEEDLE' } })]
+  writeFileSync(qbFile, qbRecs.map((r) => `${JSON.stringify(r)}\n`).join(''))
+  const qIxs = [createWalIndex(sid(22), qaFile), createWalIndex(sid(23), qbFile)]
+  const qa = must(qIxs[0], 'QA index')
+  const pagesOf = (ixs: typeof qIxs, qs: string, limit: number) => {
+    const p = new URLSearchParams(`${qs}&limit=${limit}`)
+    const first = query(ixs, p, [], {}) as FirstPage
+    const rows = [...first.rows]
+    for (let page = first; page.next !== null; ) {
+      p.set('before', page.next)
+      page = query(ixs, p, [], {}) as FirstPage
+      rows.push(...page.rows)
+    }
+    return { first, rows: rows.map(key) }
+  }
+  // The rows the old matcher keeps under `qs` plus `q`: the rows of `qs` alone, in their order, whose text holds `q`.
+  const oldRule = (ixs: typeof qIxs, qs: string, q: string, limit: number) => {
+    const readers = ixs.map((ix) => ix.reader())
+    const rows = pagesOf(ixs, qs, limit).rows.filter((k) => {
+      const [sess, seq] = k.split(':')
+      const i = ixs.findIndex((ix) => ix.id === sess)
+      return must(readers[i], 'reader')
+        .text(must(ixs[i]?.entries[Number(seq)], k))
+        .toLowerCase()
+        .includes(q.toLowerCase())
+    })
+    for (const r of readers) r.close()
+    return rows
+  }
+  // total, counts and spans of the first page, from the matching rows; counts sorted, as key order carries no meaning.
+  const firstOf = (ixs: typeof qIxs, rows: string[]) => {
+    const counts: Record<string, number> = {}
+    const spans: Record<string, number[]> = {}
+    for (const k of rows) {
+      const [sess, seq] = k.split(':')
+      const e = must(ixs.find((ix) => ix.id === sess)?.entries[Number(seq)], k)
+      counts[e.cat] = (counts[e.cat] ?? 0) + 1
+      const s = spans[sess ?? ''] ?? [e.t, e.t]
+      spans[sess ?? ''] = [Math.min(s[0] ?? e.t, e.t), Math.max(s[1] ?? e.t, e.t)]
+    }
+    return { total: rows.length, counts: Object.entries(counts).sort(), spans: Object.entries(spans).sort() }
+  }
+  const expectOld = (label: string, ixs: typeof qIxs, qs: string, q: string, limit: number): void => {
+    const got = pagesOf(ixs, `${qs}&q=${encodeURIComponent(q)}`, limit)
+    const want = oldRule(ixs, qs, q, limit)
+    const gotFirst = { total: got.first.total, counts: Object.entries(got.first.counts).sort(), spans: Object.entries(got.first.spans).sort() }
+    check(
+      `q pre-pass: ${label}`,
+      want.length > 0 && same(got.rows, want) && same(gotFirst, firstOf(ixs, want)),
+      JSON.stringify({ got: got.rows, want, gotFirst, wantFirst: firstOf(ixs, want) }),
+    )
+  }
+  const qaSeqs = qa.order
+  check(
+    'q pre-pass: QA has a line over the 1 MB window and a file order unlike its time order',
+    qa.entries.some((e) => e.len > 1024 * 1024) && qaSeqs.some((seq, n) => n > 0 && seq < (qaSeqs[n - 1] ?? 0)),
+    JSON.stringify(qaSeqs),
+  )
+  expectOld('a target whose file order differs from time order, ASCII q', [qa], '', 'needle', 100)
+  expectOld('ASCII q in mixed case, two targets', qIxs, '', 'NeEDle', 100)
+  expectOld('non-ASCII q', qIxs, '', 'ZAŻÓŁĆ', 100)
+  expectOld('an ASCII q that only a Kelvin sign in the text matches', qIxs, '', 'QQK', 100)
+  expectOld('an ASCII q that only a dotted capital I in the text matches', qIxs, '', 'ZZI', 100)
+  expectOld('an ASCII q with no k or i on the line with a Kelvin sign and a dotted I', qIxs, '', 'QQ', 100)
+  expectOld('q with cursor, limit=1 pages in time order', qIxs, '', 'needle', 1)
+  expectOld('q beside another filter', qIxs, 'tool=Bash', 'needle', 2)
+  for (const name of ['inp', 'out', 'res', 'tot', 'all', 'dur']) {
+    for (const dir of ['asc', 'desc']) expectOld(`q with sort=${name}&dir=${dir}, limit=2 pages`, qIxs, `sort=${name}&dir=${dir}`, 'needle', 2)
+  }
+
+  // Which pages run the pass, seen through the bytes query reads: 4000 rows of ~1 KB, each with the needle, `dur` rising
+  // in file order. A first page with q reads the whole file once; a later page stops when it fills. In time order it reads
+  // within a window or two; sorted, only the rows it checks.
+  const readFile = join(dir, 'read-target.jsonl')
+  writeFileSync(
+    readFile,
+    Array.from({ length: 4000 }, (_, i) => `${JSON.stringify(qev(i, { dur: i, rec: { text: `${'y'.repeat(1000)} needle` } }))}\n`).join(''),
+  )
+  const readSize = statSync(readFile).size
+  const readIx = [createWalIndex(sid(24), readFile)]
+  const bytesRead = (qs: string): { bytes: number; page: FirstPage } => {
+    const readSync = fs.readSync
+    let bytes = 0
+    fs.readSync = ((...args: Parameters<typeof readSync>) => {
+      const got = readSync(...args)
+      bytes += got
+      return got
+    }) as typeof readSync
+    syncBuiltinESMExports()
+    try {
+      const page = query(readIx, new URLSearchParams(qs), [], {}) as FirstPage
+      return { bytes, page }
+    } finally {
+      fs.readSync = readSync
+      syncBuiltinESMExports()
+    }
+  }
+  for (const [order, share, most] of [
+    ['sort=dur&dir=desc', 0.05, 'under 5%'],
+    ['sort=dur&dir=asc', 0.05, 'under 5%'],
+    ['sort=', 0.5, 'under half'],
+  ] as const) {
+    const first = bytesRead(`${order}&q=needle&limit=2`)
+    const later = bytesRead(`${order}&q=needle&limit=2&before=${encodeURIComponent(must(first.page.next, 'next'))}`)
+    check(
+      `q pass: the first page (${order}) reads the whole file, the next page ${most} of it`,
+      first.bytes >= readSize && later.bytes < readSize * share && later.page.rows.length === 2,
+      `file ${readSize}, first ${first.bytes}, next ${later.bytes}, rows ${later.page.rows.length}`,
+    )
+  }
   check('no sort: time order paged', same(labels((await pageAll(OB, 3)).seen), TIME), JSON.stringify(labels((await pageAll(OB, 3)).seen)))
   check(
     'unknown sort: sort=tokens gives time order',

@@ -94,12 +94,50 @@ export interface WalIndex {
   // Progress summary agent_id → the subagent its lone running background task names.
   about: Map<string, string>
   tail(): void
-  reader(asc?: boolean): Reader
+  // `exact`: read only each row's own bytes, for rows visited in no file order (a sorted page's row-by-row q).
+  reader(asc?: boolean, exact?: boolean): Reader
 }
 
 export interface Reader {
   text(r: IndexEntry): string
   close(): void
+}
+
+// A query visits rows newest first, a stream tick oldest first, so on a miss the window extends
+// in the direction of travel. It never extends past the last indexed line, so a tick with one
+// new row reads only that row's bytes. Rows visited in key order land anywhere in the file, so
+// there (`exact`) a 1 MB window would be copied for each row: only the row is read.
+const readWindow = (ix: Pick<WalIndex, 'path' | 'entries'>, travel: 'asc' | 'desc' | 'exact') => {
+  let fd: number | null = null
+  // The window is a view into `room`, reused across misses; it grows only for a longer line.
+  let room = Buffer.alloc(0)
+  const w = {
+    start: 0,
+    buf: room,
+    /** Puts the line of `r` in `buf`; true when that took a read. */
+    fill(r: IndexEntry): boolean {
+      if (r.off >= w.start && r.off + r.len <= w.start + w.buf.length) return false
+      fd ??= openSync(ix.path, 'r')
+      let end = r.off + r.len
+      if (travel === 'exact') {
+        w.start = r.off
+      } else if (travel === 'asc') {
+        // `r` is itself indexed, so the fallback never applies.
+        const last = ix.entries.at(-1) ?? r
+        w.start = r.off
+        end = Math.max(end, Math.min(r.off + WINDOW, last.off + last.len))
+      } else {
+        w.start = Math.min(r.off, Math.max(0, end - WINDOW))
+      }
+      if (room.length < end - w.start) room = Buffer.allocUnsafe(end - w.start)
+      w.buf = room.subarray(0, readSync(fd, room, 0, end - w.start, w.start))
+      return true
+    },
+    close(): void {
+      if (fd !== null) closeSync(fd)
+    },
+  }
+  return w
 }
 
 export const createWalIndex = (id: string, path: string): WalIndex => {
@@ -302,36 +340,14 @@ export const createWalIndex = (id: string, path: string): WalIndex => {
     }
   }
 
-  // A query visits rows newest first, a stream tick oldest first, so on a miss the window extends
-  // in the direction of travel. It never extends past the last indexed line, so a tick with one
-  // new row reads only that row's bytes.
-  function reader(asc = false): Reader {
-    let fd: number | null = null
-    let start = 0
-    // The window is a view into `room`, reused across misses; it grows only for a longer line.
-    let room = Buffer.alloc(0)
-    let buf = room
+  function reader(asc = false, exact = false): Reader {
+    const w = readWindow(ix, exact ? 'exact' : asc ? 'asc' : 'desc')
     return {
       text(r) {
-        if (r.off < start || r.off + r.len > start + buf.length) {
-          fd ??= openSync(path, 'r')
-          let end = r.off + r.len
-          if (asc) {
-            // `r` is itself indexed, so the fallback never applies.
-            const last = ix.entries.at(-1) ?? r
-            start = r.off
-            end = Math.max(end, Math.min(r.off + WINDOW, last.off + last.len))
-          } else {
-            start = Math.min(r.off, Math.max(0, end - WINDOW))
-          }
-          if (room.length < end - start) room = Buffer.allocUnsafe(end - start)
-          buf = room.subarray(0, readSync(fd, room, 0, end - start, start))
-        }
-        return sourceOf(buf.toString('utf8', r.off - start, r.off - start + r.len))
+        w.fill(r)
+        return sourceOf(w.buf.toString('utf8', r.off - w.start, r.off - w.start + r.len))
       },
-      close() {
-        if (fd !== null) closeSync(fd)
-      },
+      close: w.close,
     }
   }
 
@@ -512,7 +528,10 @@ const agentMatch = (tokens: Set<string>): ((r: IndexEntry, ix: Tree & Pick<WalIn
   }
 }
 
-export const matcher = (p: URLSearchParams): Matcher => {
+type Pass = (r: IndexEntry, ix: Tree & Pick<WalIndex, 'id'>) => boolean
+
+/** Every filter but `q`, which comes back lowercased beside them. */
+const filters = (p: URLSearchParams): { pass: Pass; q: string } => {
   const cats = list(p, 'cat')
   const tls = list(p, 'tool')
   const evs = list(p, 'event')
@@ -535,7 +554,7 @@ export const matcher = (p: URLSearchParams): Matcher => {
   const maxTok = num(p.get('max_tok'))
   const notok = p.get('notok') === 'include'
   const q = (p.get('q') || '').toLowerCase()
-  return (r, ix, text) => {
+  const pass: Pass = (r, ix) => {
     if (r.hidden) return false
     if (cats && !cats.has(r.cat)) return false
     if (tls && !tls.has(r.tool ?? '-')) return false
@@ -555,9 +574,120 @@ export const matcher = (p: URLSearchParams): Matcher => {
       const tok = tokensOf(r)
       if (tok === null ? !notok : (minTok !== null && tok < minTok) || (maxTok !== null && tok > maxTok)) return false
     }
-    // Last, so the disk read only happens for rows every index filter already passed.
-    return !q || text(r).toLowerCase().includes(q)
+    return true
   }
+  return { pass, q }
+}
+
+/** A row at a time, as a stream tick sees new rows. */
+export const matcher = (p: URLSearchParams): Matcher => {
+  const { pass, q } = filters(p)
+  // Last, so the disk read only happens for rows every index filter already passed.
+  return (r, ix, text) => pass(r, ix) && (!q || text(r).toLowerCase().includes(q))
+}
+
+// The only characters outside ASCII that lowercase to ASCII: the Kelvin sign to `k`, the dotted capital I to `i` plus
+// U+0307. Here as their UTF-8 bytes, one character per byte, as a window string holds them.
+const KELVIN = Buffer.from('\u212a').toString('latin1')
+const DOTTED_I = Buffer.from('\u0130').toString('latin1')
+const CALL_KEYS = ['"input":', '"response":']
+const EV_KEYS = ['"rec":', '"raw":']
+
+/**
+ * The first index at or after `from` where `find` finds its needle, Infinity for none. `from` must never go back: rows
+ * come in ascending offset, so a window is searched once per needle instead of once per row.
+ */
+const seeker = (find: (from: number) => number): ((from: number) => number) => {
+  let at = -1
+  return (from) => {
+    if (at < from) {
+      const i = find(from)
+      at = i === -1 ? Number.POSITIVE_INFINITY : i
+    }
+    return at
+  }
+}
+
+const never = (): number => Number.POSITIVE_INFINITY
+
+/** For an ASCII `q` (lowercased, and as `re`): whether the line at [a, b) of `buf` holds `q` where `text(r).toLowerCase()` would. */
+const asciiMatch = (buf: Buffer, q: string, re: RegExp): ((a: number, b: number) => boolean) => {
+  // One character per byte, so an index is a byte offset. A UTF-8 byte below 0x80 is always its ASCII character.
+  const raw = buf.toString('latin1')
+  const next = seeker((from) => {
+    re.lastIndex = from
+    return re.exec(raw)?.index ?? -1
+  })
+  // Only a `k` in `q` can meet the `k` of a Kelvin sign, and only an `i` the `i` of a dotted I. For any other `q` the
+  // bytes give the string path's answer on those lines too, so the window is not searched for them.
+  const kelvin = q.includes('k') ? seeker((from) => raw.indexOf(KELVIN, from)) : never
+  const dotted = q.includes('i') ? seeker((from) => raw.indexOf(DOTTED_I, from)) : never
+  // Case-sensitive, as sourceOf: a key in capitals must not pass for the lowercase one.
+  const callKeys = CALL_KEYS.map((key) => seeker((from) => raw.indexOf(key, from)))
+  const evKeys = EV_KEYS.map((key) => seeker((from) => raw.indexOf(key, from)))
+  return (a, b) => {
+    if (kelvin(a) < b || dotted(a) < b)
+      return sourceOf(buf.toString('utf8', a, b))
+        .toLowerCase()
+        .includes(q)
+    for (const key of raw.startsWith('{"k":"call"', a) ? callKeys : evKeys) {
+      const at = key(a)
+      if (at < b) return next(at) + q.length <= b
+    }
+    return false
+  }
+}
+
+/**
+ * Adds to `found` the rows of `seqs` whose text contains `q` (lowercased), read in one forward pass. Lines are indexed in
+ * file order, so ascending seqs are ascending offsets.
+ */
+const textHits = (ix: WalIndex, seqs: number[], q: string, found: Set<IndexEntry>): void => {
+  // Every character outside ASCII takes two UTF-8 bytes or more. Without the u flag a case-insensitive regex never
+  // matches a character from 0x80 up with an ASCII one, so on one character per byte it folds A-Z only.
+  const re = Buffer.byteLength(q) === q.length ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null
+  const w = readWindow(ix, 'asc')
+  let match = (_a: number, _b: number): boolean => false
+  try {
+    for (const seq of seqs) {
+      const r = nth(ix.entries, seq)
+      if (w.fill(r)) {
+        const win = w.buf
+        match = re
+          ? asciiMatch(win, q, re)
+          : (a, b) =>
+              sourceOf(win.toString('utf8', a, b))
+                .toLowerCase()
+                .includes(q)
+      }
+      const a = r.off - w.start
+      if (match(a, Math.min(a + r.len, w.buf.length))) found.add(r)
+    }
+  } finally {
+    w.close()
+  }
+}
+
+// A first page has no reader: its `q` hits come from the pre-pass.
+const noReader = (): string => {
+  throw new Error('no reader: the q pre-pass answers a first page')
+}
+
+/**
+ * The matcher of one request. With `q`, each index is first read forward once over the rows every other filter keeps:
+ * visiting rows in time or sort order instead jumps around the file and refills the read window at almost every row.
+ * The hit set lives for this request only.
+ */
+const requestMatcher = (ixs: WalIndex[], p: URLSearchParams): Pass => {
+  const { pass, q } = filters(p)
+  if (!q) return pass
+  const found = new Set<IndexEntry>()
+  for (const ix of ixs) {
+    const seqs: number[] = []
+    for (let seq = 0; seq < ix.entries.length; seq++) if (pass(nth(ix.entries, seq), ix)) seqs.push(seq)
+    textHits(ix, seqs, q, found)
+  }
+  return (r) => found.has(r)
 }
 
 export const summary = (ix: WalIndex, seq: number): Row => {
@@ -674,7 +804,7 @@ const byKey = (ixs: WalIndex[], readers: Reader[], p: URLSearchParams, hit: Matc
   const first: Scan['first'] = before ? null : { total: 0, counts: {}, spans: {} }
   for (let i = 0; i < ixs.length; i++) {
     const ix = nth(ixs, i)
-    const text = nth(readers, i).text
+    const text = readers[i]?.text ?? noReader
     for (let pos = ix.order.length - 1; pos >= 0; pos--) {
       const seq = nth(ix.order, pos)
       const e = nth(ix.entries, seq)
@@ -709,7 +839,7 @@ const byKey = (ixs: WalIndex[], readers: Reader[], p: URLSearchParams, hit: Matc
     picked = []
     for (const k of top) {
       const ix = nth(ixs, k.i)
-      if (hit(nth(ix.entries, k.seq), ix, nth(readers, k.i).text) && picked.push(k) === keep) break
+      if (hit(nth(ix.entries, k.seq), ix, readers[k.i]?.text ?? noReader) && picked.push(k) === keep) break
     }
   }
   const rows = picked.slice(0, limit)
@@ -722,17 +852,22 @@ const byKey = (ixs: WalIndex[], readers: Reader[], p: URLSearchParams, hit: Matc
 }
 
 export const query = (ixs: WalIndex[], p: URLSearchParams, unknown: string[], pipe: Record<string, Pipe>): Page | FirstPage => {
-  const hit = matcher(p)
   const n = Math.floor(Number(p.get('limit')))
   const limit = n > 0 ? n : 200
   const c = CURSOR.exec(p.get('before') ?? '')
   const sess = c?.[2]
   const before = sess === undefined ? null : { t: Number(c?.[1]), sess, seq: Number(c?.[3]) }
-  const readers = ixs.map((ix) => ix.reader())
+  const keyOf = KEYS.get(p.get('sort') ?? '')
+  const d = p.get('dir') ?? 'desc'
+  const dir = d === 'desc' ? 1 : d === 'asc' ? -1 : 0
+  const sorted = keyOf !== undefined && dir !== 0
+  // A later page stops once it fills, mostly long before a pass over every row would end, so there `q` reads a row at a
+  // time. The first page counts every match, so it reads each target once, in file order, and needs no reader. Which
+  // cursor marks a later page depends on the branch: a sorted page's cursor carries the value first.
+  const later = sorted ? KEY_CURSOR.test(p.get('before') ?? '') : before !== null
+  const readers = later ? ixs.map((ix) => ix.reader(false, sorted)) : []
   try {
-    const keyOf = KEYS.get(p.get('sort') ?? '')
-    const d = p.get('dir') ?? 'desc'
-    const dir = d === 'desc' ? 1 : d === 'asc' ? -1 : 0
+    const hit: Matcher = later ? matcher(p) : requestMatcher(ixs, p)
     if (keyOf && dir) return pageOf(ixs, byKey(ixs, readers, p, hit, limit, keyOf, dir), unknown, pipe)
     // Per index, the next position in `order` to visit, walking down; -1 when exhausted.
     const at = ixs.map((ix) => {
@@ -774,7 +909,7 @@ export const query = (ixs: WalIndex[], p: URLSearchParams, unknown: string[], pi
       at[best] = pos - 1
       const seq = nth(ix.order, pos)
       const e = nth(ix.entries, seq)
-      if (!hit(e, ix, nth(readers, best).text)) continue
+      if (!hit(e, ix, readers[best]?.text ?? noReader)) continue
       if (rows.length >= limit) {
         more = true
         if (before) break
