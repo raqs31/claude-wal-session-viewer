@@ -1,9 +1,9 @@
 ---
 change_id: session-explore-speed
 title: Make picking sessions and filtering Events feel instant on real data
-status: implementing
+status: implemented
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 archived_at: null
 ---
 
